@@ -1,12 +1,12 @@
-"""Tests for inline suppression comment parsing."""
+"""Tests for inline suppression comments."""
 
 from __future__ import annotations
 
 import importlib
 import logging
 import sys
-import tempfile
 import uuid
+from unittest.mock import patch
 
 import pytest
 
@@ -14,7 +14,9 @@ from django_safe_migrations.analyzer import MigrationAnalyzer
 from django_safe_migrations.rules.base import BaseRule, Severity
 from django_safe_migrations.suppression import (
     Suppression,
+    SuppressionRecord,
     SuppressionScope,
+    find_suppression,
     format_suppression_report,
     get_suppressions_from_file,
     is_migration_suppressed,
@@ -22,402 +24,388 @@ from django_safe_migrations.suppression import (
     parse_suppression_comment,
 )
 
-
-class TestParseSuppressionComment:
-    """Tests for parse_suppression_comment function."""
-
-    def test_single_rule(self) -> None:
-        """Test parsing a single rule suppression."""
-        line = "# safe-migrations: ignore SM001"
-        result = parse_suppression_comment(line, 10)
-
-        assert result is not None
-        assert result.rules == {"SM001"}
-        assert result.reason is None
-        assert result.line_number == 10
-
-    def test_multiple_rules(self) -> None:
-        """Test parsing multiple rules."""
-        line = "# safe-migrations: ignore SM001, SM002, SM003"
-        result = parse_suppression_comment(line, 5)
-
-        assert result is not None
-        assert result.rules == {"SM001", "SM002", "SM003"}
-        assert result.reason is None
-
-    def test_with_reason(self) -> None:
-        """Test parsing suppression with reason."""
-        line = "# safe-migrations: ignore SM001 -- intentional cleanup"
-        result = parse_suppression_comment(line, 1)
-
-        assert result is not None
-        assert result.rules == {"SM001"}
-        assert result.reason == "intentional cleanup"
-
-    def test_ignore_all(self) -> None:
-        """Test parsing 'ignore all' suppression."""
-        line = "# safe-migrations: ignore all"
-        result = parse_suppression_comment(line, 1)
-
-        assert result is not None
-        assert result.rules == {"all"}
-
-    def test_ignore_all_with_reason(self) -> None:
-        """Test parsing 'ignore all' with reason."""
-        line = "# safe-migrations: ignore all -- this migration is reviewed"
-        result = parse_suppression_comment(line, 1)
-
-        assert result is not None
-        assert result.rules == {"all"}
-        assert result.reason == "this migration is reviewed"
-
-    def test_case_insensitive(self) -> None:
-        """Test that parsing is case-insensitive."""
-        line = "# Safe-Migrations: Ignore SM001"
-        result = parse_suppression_comment(line, 1)
-
-        assert result is not None
-        assert result.rules == {"SM001"}
-
-    def test_no_match(self) -> None:
-        """Test that non-suppression lines return None."""
-        lines = [
-            "# This is a regular comment",
-            "migrations.AddField(",
-            "# safe-migration: ignore SM001",  # typo: missing 's'
-            "",
-        ]
-
-        for line in lines:
-            assert parse_suppression_comment(line, 1) is None
-
-    def test_inline_comment(self) -> None:
-        """Test parsing inline comment on same line as code."""
-        line = "    ),  # safe-migrations: ignore SM002"
-        result = parse_suppression_comment(line, 15)
-
-        assert result is not None
-        assert result.rules == {"SM002"}
-
-    def test_rules_normalized_to_uppercase(self) -> None:
-        """Test that rule IDs are normalized to uppercase."""
-        line = "# safe-migrations: ignore sm001, Sm002"
-        result = parse_suppression_comment(line, 1)
-
-        assert result is not None
-        assert result.rules == {"SM001", "SM002"}
-
-    def test_migration_scope_single_rule(self) -> None:
-        """Test parsing a migration-level suppression."""
-        result = parse_suppression_comment(
-            "# safe-migrations: ignore-migration SM038 -- intentional mix",
-            3,
-        )
-
-        assert result is not None
-        assert result.scope is SuppressionScope.MIGRATION
-        assert result.rules == {"SM038"}
-        assert result.reason == "intentional mix"
-        assert result.line_number == 3
-
-    def test_operation_scope_remains_default(self) -> None:
-        """Test existing ignore syntax remains operation-scoped."""
-        result = parse_suppression_comment("# safe-migrations: ignore SM001", 4)
-
-        assert result is not None
-        assert result.scope is SuppressionScope.OPERATION
-        assert result.rules == {"SM001"}
-
-    def test_migration_scope_multiple_rules_and_all(self) -> None:
-        """Test migration scope supports multiple rules and all."""
-        multiple = parse_suppression_comment(
-            "# safe-migrations: ignore-migration SM038, SM054",
-            1,
-        )
-        all_rules = parse_suppression_comment(
-            "# safe-migrations: ignore-migration all",
-            2,
-        )
-
-        assert multiple is not None
-        assert multiple.scope is SuppressionScope.MIGRATION
-        assert multiple.rules == {"SM038", "SM054"}
-        assert all_rules is not None
-        assert all_rules.scope is SuppressionScope.MIGRATION
-        assert all_rules.rules == {"all"}
+OP = SuppressionScope.OPERATION
+MIG = SuppressionScope.MIGRATION
 
 
-class TestSuppression:
-    """Tests for Suppression dataclass."""
+class MyCustomRule(BaseRule):
+    """An EXTRA_RULES-style rule with a non-SM ID."""
 
-    def test_suppresses_matching_rule(self) -> None:
-        """Test suppresses() returns True for matching rule."""
-        suppression = Suppression(rules={"SM001", "SM002"}, reason=None, line_number=1)
+    rule_id = "MY001"
+    severity = Severity.WARNING
+    description = "custom"
 
-        assert suppression.suppresses("SM001") is True
-        assert suppression.suppresses("SM002") is True
-
-    def test_suppresses_non_matching_rule(self) -> None:
-        """Test suppresses() returns False for non-matching rule."""
-        suppression = Suppression(rules={"SM001"}, reason=None, line_number=1)
-
-        assert suppression.suppresses("SM002") is False
-
-    def test_suppresses_all(self) -> None:
-        """Test suppresses() with 'all' rule."""
-        suppression = Suppression(rules={"all"}, reason=None, line_number=1)
-
-        assert suppression.suppresses("SM001") is True
-        assert suppression.suppresses("SM999") is True
+    def check(self, operation, migration, **kwargs):
+        return None
 
 
-class TestGetSuppressionsFromFile:
-    """Tests for get_suppressions_from_file function."""
+# (comment, expected (rules, scope, reason), or None when it is not a directive)
+DIRECTIVES = [
+    ("# safe-migrations: ignore SM001", ({"SM001"}, OP, None)),
+    (
+        "# safe-migrations: ignore SM001, SM002, SM003",
+        ({"SM001", "SM002", "SM003"}, OP, None),
+    ),
+    ("# safe-migrations: ignore SM001 SM002", ({"SM001", "SM002"}, OP, None)),
+    (
+        "# safe-migrations: ignore SM001 -- intentional cleanup",
+        ({"SM001"}, OP, "intentional cleanup"),
+    ),
+    ("# safe-migrations: ignore all", ({"all"}, OP, None)),
+    ("# safe-migrations: ignore all -- reviewed", ({"all"}, OP, "reviewed")),
+    ("# Safe-Migrations: Ignore SM001", ({"SM001"}, OP, None)),
+    ("# safe-migrations: ignore sm001, Sm002", ({"SM001", "SM002"}, OP, None)),
+    ("    ),  # safe-migrations: ignore SM002", ({"SM002"}, OP, None)),
+    (
+        "# safe-migrations: ignore RV001 -- rollback reviewed",
+        ({"RV001"}, OP, "rollback reviewed"),
+    ),
+    ("# safe-migrations: ignore MY001", ({"MY001"}, OP, None)),
+    (
+        "# safe-migrations: ignore-migration SM038 -- intentional mix",
+        ({"SM038"}, MIG, "intentional mix"),
+    ),
+    (
+        "# safe-migrations: ignore-migration SM038, SM054",
+        ({"SM038", "SM054"}, MIG, None),
+    ),
+    ("# safe-migrations: ignore-migration all", ({"all"}, MIG, None)),
+    # Not directives at all.
+    ("# This is a regular comment", None),
+    ("migrations.AddField(", None),
+    ("# safe-migration: ignore SM001", None),
+    ("", None),
+    ("# # safe-migrations: ignore all", None),
+    ("# see `# safe-migrations: ignore all`", None),
+    ("# TODO: safe-migrations: ignore all", None),
+    # Malformed: the whole comment must be the directive.
+    ("# safe-migrations: ignore SM0010", None),
+    ("# safe-migrations: ignore SM001SM002", None),
+    ("# safe-migrations: ignore allowed-by-reviewer", None),
+    ("# safe-migrations: ignore SM001 reviewed by DBA", None),
+    ("# safe-migrations: ignore-migrations SM038", None),
+    ("# safe-migrations: ignore SM1", None),
+]
 
-    def test_empty_file(self) -> None:
-        """Test parsing empty file."""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write("")
-            f.flush()
 
-            result = get_suppressions_from_file(f.name)
-            assert result == {}
+@pytest.mark.parametrize("comment,expected", DIRECTIVES)
+def test_parse_suppression_comment(comment, expected):
+    result = parse_suppression_comment(comment, 7)
+    if expected is None:
+        assert result is None
+        return
+    rules, scope, reason = expected
+    assert (result.rules, result.scope, result.reason) == (rules, scope, reason)
+    assert result.line_number == 7
 
-    def test_file_with_suppressions(self) -> None:
-        """Test parsing file with suppression comments."""
-        content = """
-from django.db import migrations, models
+
+@pytest.mark.parametrize(
+    "comment,warning",
+    [
+        ("# safe-migrations: ignore SM0010", "malformed"),
+        ("# safe-migrations: ignore allowed-by-reviewer", "malformed"),
+        ("# safe-migrations: ignore-migrations SM038", "malformed"),
+        ("# safe-migrations: ignore SM999", "unknown rule(s): SM999"),
+        ("# safe-migrations: ignore SM001, SM999", "unknown rule(s): SM999"),
+        ("# safe-migrations: ignore MY001", "unknown rule(s): MY001"),
+        ("# safe-migrations: ignore SM001", None),
+        ("# safe-migrations: ignore RV004", None),
+        ("# safe-migrations: ignore all", None),
+        # Prose and commented-out directives are not attempts; no warning.
+        ("# # safe-migrations: ignore all", None),
+    ],
+)
+def test_directive_warnings(caplog, comment, warning):
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+        parse_suppression_comment(comment, 10)
+    if warning is None:
+        assert caplog.text == ""
+    else:
+        assert warning in caplog.text
+        assert "Line 10" in caplog.text
+
+
+def test_custom_rule_id_is_known_when_registered(caplog, settings):
+    settings.SAFE_MIGRATIONS = {
+        "EXTRA_RULES": ["tests.unit.test_suppression.MyCustomRule"]
+    }
+    from django_safe_migrations.rules import clear_extra_rules_cache
+
+    clear_extra_rules_cache()
+    try:
+        with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+            result = parse_suppression_comment("# safe-migrations: ignore MY001", 1)
+    finally:
+        clear_extra_rules_cache()
+    assert result.rules == {"MY001"}
+    assert caplog.text == ""
+
+
+@pytest.mark.parametrize(
+    "rules,rule_id,suppressed",
+    [
+        ({"SM001", "SM002"}, "SM001", True),
+        ({"SM001", "SM002"}, "SM002", True),
+        ({"SM001"}, "SM002", False),
+        ({"all"}, "SM999", True),
+    ],
+)
+def test_suppression_suppresses(rules, rule_id, suppressed):
+    assert (
+        Suppression(rules=rules, reason=None, line_number=1).suppresses(rule_id)
+        is suppressed
+    )
+
+
+def test_get_suppressions_from_file(tmp_path):
+    path = tmp_path / "0002_x.py"
+    path.write_text(
+        "from django.db import migrations, models\n"
+        "\n"
+        "class Migration(migrations.Migration):\n"
+        "    operations = [\n"
+        "        # safe-migrations: ignore SM001 -- adding nullable first\n"
+        "        migrations.AddField('user', 'email', models.TextField()),\n"
+        "        # safe-migrations: ignore SM002, SM003\n"
+        "        migrations.RemoveField('user', 'old_field'),\n"
+        "    ]\n"
+    )
+    result = get_suppressions_from_file(str(path))
+
+    assert sorted(result) == [5, 7]
+    assert (result[5].rules, result[5].reason) == ({"SM001"}, "adding nullable first")
+    assert result[7].rules == {"SM002", "SM003"}
+    # Each directive covers the operation directly below it.
+    assert result.bindings == {5: 6, 7: 8}
+
+    empty = tmp_path / "empty.py"
+    empty.write_text("")
+    assert get_suppressions_from_file(str(empty)) == {}
+    assert get_suppressions_from_file("/nonexistent/path/to/file.py") == {}
+
+
+# Operations of a migration whose directives are under test. Each snippet is
+# placed inside ``operations = [...]``; OPS_START is the first line of it.
+MIGRATION_SHELL = """from django.db import migrations, models
+
 
 class Migration(migrations.Migration):
+{before}
     operations = [
-        # safe-migrations: ignore SM001 -- adding nullable first
-        migrations.AddField(
-            model_name='user',
-            name='email',
-            field=models.CharField(max_length=255, null=True),
-        ),
-        # safe-migrations: ignore SM002, SM003
-        migrations.RemoveField(
-            model_name='user',
-            name='old_field',
-        ),
+{body}
     ]
 """
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(content)
-            f.flush()
-
-            result = get_suppressions_from_file(f.name)
-
-            # Should find two suppressions
-            assert len(result) == 2
-            # Line 6 has the first suppression
-            assert 6 in result
-            assert result[6].rules == {"SM001"}
-            assert result[6].reason == "adding nullable first"
-            # Line 12 has the second suppression
-            assert 12 in result
-            assert result[12].rules == {"SM002", "SM003"}
-
-    def test_nonexistent_file(self) -> None:
-        """Test parsing nonexistent file."""
-        result = get_suppressions_from_file("/nonexistent/path/to/file.py")
-        assert result == {}
 
 
-class TestIsOperationSuppressed:
-    """Tests for is_operation_suppressed function."""
-
-    def test_suppressed_on_previous_line(self) -> None:
-        """Test operation suppressed by comment on previous line."""
-        content = """line 1
-line 2
-# safe-migrations: ignore SM001
-migrations.AddField(
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(content)
-            f.flush()
-
-            # Operation on line 4, suppression on line 3
-            assert is_operation_suppressed(f.name, 4, "SM001") is True
-            assert is_operation_suppressed(f.name, 4, "SM002") is False
-
-    def test_suppressed_on_same_line(self) -> None:
-        """Test operation suppressed by inline comment."""
-        content = """line 1
-line 2
-migrations.AddField(  # safe-migrations: ignore SM001
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(content)
-            f.flush()
-
-            assert is_operation_suppressed(f.name, 3, "SM001") is True
-
-    def test_suppressed_two_lines_before(self) -> None:
-        """Test operation suppressed by comment two lines before."""
-        content = """line 1
-# safe-migrations: ignore SM001
-
-migrations.AddField(
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(content)
-            f.flush()
-
-            # Operation on line 4, suppression on line 2 (blank line 3)
-            assert is_operation_suppressed(f.name, 4, "SM001") is True
-
-    def test_not_suppressed(self) -> None:
-        """Test operation that is not suppressed."""
-        content = """line 1
-# safe-migrations: ignore SM001
-line 3
-line 4
-migrations.AddField(
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(content)
-            f.flush()
-
-            # Operation on line 5, suppression on line 2 (too far)
-            assert is_operation_suppressed(f.name, 5, "SM001") is False
-
-    def test_ignore_all_suppresses_any_rule(self) -> None:
-        """Test 'ignore all' suppresses any rule."""
-        content = """# safe-migrations: ignore all
-migrations.AddField(
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(content)
-            f.flush()
-
-            assert is_operation_suppressed(f.name, 2, "SM001") is True
-            assert is_operation_suppressed(f.name, 2, "SM999") is True
-
-    def test_with_preloaded_suppressions(self) -> None:
-        """Test using preloaded suppressions for efficiency."""
-        suppressions = {
-            5: Suppression(rules={"SM001"}, reason=None, line_number=5),
-        }
-
-        # Using a file path that doesn't exist - should use preloaded
-        result = is_operation_suppressed(
-            "/fake/path.py",
-            6,  # Line after suppression
-            "SM001",
-            suppressions=suppressions,
+def _bound(tmp_path, body, before=""):
+    """Parse a migration and return {operation line: rules suppressed there}."""
+    path = tmp_path / f"m_{uuid.uuid4().hex}.py"
+    path.write_text(MIGRATION_SHELL.format(before=before, body=body))
+    suppressions = get_suppressions_from_file(str(path))
+    lines = path.read_text().splitlines()
+    op_lines = [
+        n
+        for n, text in enumerate(lines, start=1)
+        if text.strip().startswith("migrations.")
+    ]
+    return {
+        n: sorted(
+            rule
+            for rule in ("SM001", "SM002")
+            if find_suppression(rule, suppressions, str(path), n) is not None
         )
-        assert result is True
+        for n in op_lines
+    }
 
-    def test_ignores_migration_scope(self) -> None:
-        """Test operation suppression ignores migration-level suppressions."""
-        suppressions = {
-            5: Suppression(
-                rules={"SM001"},
-                reason=None,
-                line_number=5,
-                scope=SuppressionScope.MIGRATION,
+
+def _op(name):
+    field = "models.CharField(max_length=5)"
+    return f'        migrations.AddField("item", "{name}", {field}),'
+
+
+@pytest.mark.parametrize(
+    "body,before,expected",
+    [
+        pytest.param(
+            # Trailing comment on op a: covers a only (it used to bleed into b, c).
+            "\n".join(
+                [_op("a") + "  # safe-migrations: ignore SM001", _op("b"), _op("c")]
             ),
-        }
+            "",
+            [["SM001"], [], []],
+            id="trailing_comment_covers_only_its_operation",
+        ),
+        pytest.param(
+            "\n".join(["        # safe-migrations: ignore SM001", _op("a"), _op("b")]),
+            "",
+            [["SM001"], []],
+            id="line_above",
+        ),
+        pytest.param(
+            "\n".join(
+                ["        # safe-migrations: ignore SM001", "", _op("a"), _op("b")]
+            ),
+            "",
+            [["SM001"], []],
+            id="blank_line_between",
+        ),
+        pytest.param(
+            "\n".join(
+                [
+                    "        # safe-migrations: ignore SM001",
+                    "        # safe-migrations: ignore SM002 -- second directive",
+                    "        # a note",
+                    _op("a"),
+                    _op("b"),
+                ]
+            ),
+            "",
+            [["SM001", "SM002"], []],
+            id="stacked_directives_and_comments",
+        ),
+        pytest.param(
+            # The previous op's closing line carries the directive: next op.
+            "\n".join(
+                [
+                    "        migrations.AddField(",
+                    '            "item", "a", models.CharField(max_length=5)',
+                    "        ),  # safe-migrations: ignore SM001",
+                    _op("b"),
+                ]
+            ),
+            "",
+            [[], ["SM001"]],
+            id="closing_paren_of_previous_operation",
+        ),
+        pytest.param(
+            # Inside an operation's arguments: covers nothing (it used to
+            # silence the next operation).
+            "\n".join(
+                [
+                    "        migrations.AddField(",
+                    '            "item", "a", models.CharField(max_length=5),'
+                    "  # safe-migrations: ignore SM001",
+                    "        ),",
+                    _op("b"),
+                ]
+            ),
+            "",
+            [[], []],
+            id="inside_operation_arguments",
+        ),
+        pytest.param(
+            _op("a") + "\n" + _op("b"),
+            "    # safe-migrations: ignore SM001",
+            [["SM001"], []],
+            id="above_the_operations_list",
+        ),
+    ],
+)
+def test_ignore_directive_covers_exactly_one_operation(
+    tmp_path, body, before, expected
+):
+    bound = _bound(tmp_path, body, before)
+    assert [bound[line] for line in sorted(bound)] == expected
 
-        result = is_operation_suppressed(
-            "/fake/path.py",
-            6,  # Line after suppression
-            "SM001",
-            suppressions=suppressions,
+
+def test_unbound_directive_warns(tmp_path, caplog):
+    body = "\n".join(
+        [
+            "        migrations.AddField(",
+            '            "item", "a", models.CharField(max_length=5),'
+            "  # safe-migrations: ignore SM001",
+            "        ),",
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+        _bound(tmp_path, body)
+    assert "not on or directly above an operation" in caplog.text
+
+
+# Without bindings (a plain dict, or a file whose operations list cannot be
+# found) the previous rule applies: the operation's line or the two above.
+@pytest.mark.parametrize(
+    "directive_line,scope,rule_id,operation_line,suppressed",
+    [
+        (4, OP, "SM001", 4, True),
+        (3, OP, "SM001", 4, True),
+        (2, OP, "SM001", 4, True),
+        (1, OP, "SM001", 4, False),
+        (3, OP, "SM002", 4, False),
+        (3, MIG, "SM001", 4, False),
+    ],
+)
+def test_operation_suppression_without_bindings(
+    directive_line, scope, rule_id, operation_line, suppressed
+):
+    suppressions = {
+        directive_line: Suppression(
+            rules={"SM001"}, reason=None, line_number=directive_line, scope=scope
         )
-
-        assert result is False
-
-
-class TestIsMigrationSuppressed:
-    """Tests for is_migration_suppressed function."""
-
-    def test_matches_migration_scope(self) -> None:
-        """Test migration suppression matches regardless of line number."""
-        suppressions = {
-            2: Suppression(
-                rules={"SM038"},
-                reason="intentional",
-                line_number=2,
-                scope=SuppressionScope.MIGRATION,
-            ),
-        }
-
-        assert is_migration_suppressed("SM038", suppressions) is True
-        assert is_migration_suppressed("SM001", suppressions) is False
-
-    def test_ignore_all_matches_any_rule(self) -> None:
-        """Test migration-level ignore all suppresses any rule."""
-        suppressions = {
-            2: Suppression(
-                rules={"all"},
-                reason=None,
-                line_number=2,
-                scope=SuppressionScope.MIGRATION,
-            ),
-        }
-
-        assert is_migration_suppressed("SM038", suppressions) is True
-        assert is_migration_suppressed("SM001", suppressions) is True
-
-    def test_ignores_operation_scope(self) -> None:
-        """Test migration suppression ignores operation-level suppressions."""
-        suppressions = {
-            2: Suppression(
-                rules={"SM038"},
-                reason=None,
-                line_number=2,
-                scope=SuppressionScope.OPERATION,
-            ),
-        }
-
-        assert is_migration_suppressed("SM038", suppressions) is False
+    }
+    assert (
+        is_operation_suppressed("/fake/path.py", operation_line, rule_id, suppressions)
+        is suppressed
+    )
 
 
-class TestSuppressionValidation:
-    """Tests for suppression validation of unknown rule IDs."""
+def test_operation_suppression_reads_the_file_when_not_given(tmp_path):
+    """Without pre-parsed suppressions, the file is read.
 
-    def test_warns_on_unknown_rule_id(self, caplog) -> None:
-        """Test that a warning is logged for unknown rule IDs."""
+    The file has no operations list, so the previous placement rule applies.
+    """
+    path = tmp_path / "snippet.py"
+    path.write_text("x = 1\n# safe-migrations: ignore SM001\nmigrations.AddField(\n")
+
+    assert get_suppressions_from_file(str(path)).bindings is None
+    assert is_operation_suppressed(str(path), 3, "SM001") is True
+    assert is_operation_suppressed(str(path), 3, "SM002") is False
+    assert is_operation_suppressed(None, 3, "SM001") is False
+    assert is_operation_suppressed(str(path), None, "SM001") is False
+
+
+def test_rule_ids_fall_back_to_built_ins_when_extra_rules_fail(caplog):
+    with patch(
+        "django_safe_migrations.rules.get_all_rule_ids",
+        side_effect=RuntimeError("settings not configured"),
+    ):
         with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
-            result = parse_suppression_comment("# safe-migrations: ignore SM999", 10)
+            result = parse_suppression_comment("# safe-migrations: ignore SM001", 1)
+    assert result.rules == {"SM001"}
+    assert caplog.text == ""
 
-        assert result is not None
-        assert result.rules == {"SM999"}
-        assert "SM999" in caplog.text
-        assert "unknown rule" in caplog.text.lower()
 
-    def test_no_warning_for_known_rule(self, caplog) -> None:
-        """Test that no warning is logged for known rule IDs."""
-        with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
-            result = parse_suppression_comment("# safe-migrations: ignore SM001", 10)
+@pytest.mark.parametrize(
+    "rules,scope,rule_id,suppressed",
+    [
+        ({"SM038"}, MIG, "SM038", True),
+        ({"SM038"}, MIG, "SM001", False),
+        ({"all"}, MIG, "SM001", True),
+        ({"SM038"}, OP, "SM038", False),
+    ],
+)
+def test_is_migration_suppressed(rules, scope, rule_id, suppressed):
+    suppressions = {
+        2: Suppression(rules=rules, reason=None, line_number=2, scope=scope)
+    }
+    assert is_migration_suppressed(rule_id, suppressions) is suppressed
 
-        assert result is not None
-        assert "unknown" not in caplog.text.lower()
 
-    def test_no_warning_for_ignore_all(self, caplog) -> None:
-        """Test that 'ignore all' does not trigger validation."""
-        with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
-            result = parse_suppression_comment("# safe-migrations: ignore all", 10)
-
-        assert result is not None
-        assert "unknown" not in caplog.text.lower()
-
-    def test_warns_for_mixed_known_unknown(self, caplog) -> None:
-        """Test warning when mixing known and unknown rule IDs."""
-        with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
-            result = parse_suppression_comment(
-                "# safe-migrations: ignore SM001, SM999", 5
-            )
-
-        assert result is not None
-        assert result.rules == {"SM001", "SM999"}
-        assert "SM999" in caplog.text
-        # SM001 should not be in the warning
-        assert "SM001" not in caplog.text.split("unknown")[1]
+def test_record_names_the_operation_it_silenced():
+    record = SuppressionRecord(
+        rule_id="SM001",
+        scope=OP,
+        line_number=17,
+        reason="backfilled",
+        file_path="app/migrations/0002.py",
+        app_label="app",
+        migration_name="0002",
+        operation_line=18,
+    )
+    assert record.format() == (
+        "app/migrations/0002.py (app/0002):17 SM001 [operation] "
+        "(operation on line 18) -- backfilled"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -490,6 +478,7 @@ def analyze_migration_source(tmp_path, monkeypatch):
             issues = analyzer.analyze_migration(
                 migration, app_label="testapp", migration_name="0001_test"
             )
+            analyzer.test_issues = issues  # for tests that need line numbers
             return sorted({issue.rule_id for issue in issues}), analyzer
         finally:
             sys.modules.pop(module_name, None)
@@ -512,52 +501,25 @@ class TestSuppressionBlastRadius:
         assert len(found) >= 5
         assert {"SM007", "SM016", "SM038"} <= set(found)
 
-    def test_phrase_in_module_docstring_is_ignored(
-        self, analyze_migration_source
+    @pytest.mark.parametrize(
+        "fragment",
+        [
+            # (a) a docstring that explicitly refuses the directive
+            {"header": REFUSAL_DOCSTRING},
+            # (b) a directive commented out with a second '#'
+            {"extra": "# # safe-migrations: ignore-migration all"},
+            # (c) the phrase inside a RunSQL string is data
+            {"sql_extra": "-- # safe-migrations: ignore-migration all"},
+            # (d) the directive quoted in prose inside a comment
+            {"extra": "# never write `# safe-migrations: ignore-migration all` here"},
+        ],
+        ids=["module_docstring", "commented_out", "string_literal", "quoted_in_prose"],
+    )
+    def test_stray_phrase_suppresses_nothing(
+        self, analyze_migration_source, fragment
     ) -> None:
-        """A docstring mentioning the directive must not suppress anything.
-
-        Case (a): here the docstring explicitly refuses the directive, so
-        honouring it would invert the author's stated intent.
-        """
         baseline, _ = analyze_migration_source(build_migration())
-        found, analyzer = analyze_migration_source(
-            build_migration(header=REFUSAL_DOCSTRING)
-        )
-
-        assert found == baseline
-        assert analyzer.suppression_records == []
-
-    def test_commented_out_directive_is_ignored(self, analyze_migration_source) -> None:
-        """Case (b): a directive commented out with a second '#' must not fire."""
-        baseline, _ = analyze_migration_source(build_migration())
-        found, analyzer = analyze_migration_source(
-            build_migration(extra="# # safe-migrations: ignore-migration all")
-        )
-
-        assert found == baseline
-        assert analyzer.suppression_records == []
-
-    def test_phrase_inside_string_literal_is_ignored(
-        self, analyze_migration_source
-    ) -> None:
-        """Case (c): the phrase inside a RunSQL string is data, not a directive."""
-        baseline, _ = analyze_migration_source(build_migration())
-        found, analyzer = analyze_migration_source(
-            build_migration(sql_extra="-- # safe-migrations: ignore-migration all")
-        )
-
-        assert found == baseline
-        assert analyzer.suppression_records == []
-
-    def test_phrase_quoted_in_prose_is_ignored(self, analyze_migration_source) -> None:
-        """Case (d): the directive quoted in backticks inside a comment."""
-        baseline, _ = analyze_migration_source(build_migration())
-        found, analyzer = analyze_migration_source(
-            build_migration(
-                extra="# never write `# safe-migrations: ignore-migration all` here"
-            )
-        )
+        found, analyzer = analyze_migration_source(build_migration(**fragment))
 
         assert found == baseline
         assert analyzer.suppression_records == []
@@ -657,7 +619,50 @@ class TestSuppressionBlastRadius:
 
         assert any(rule_id.startswith("RV") for rule_id in baseline)
         assert found == []
-        assert any(r.rule_id.startswith("RV") for r in analyzer.suppression_records)
+        # The reverse pass reports through the same label and de-duplication
+        # as the forward pass, so the blanket directive appears once.
+        assert [r.rule_id for r in analyzer.suppression_records] == ["all"]
+
+    def test_rv_rule_can_be_named(self, analyze_migration_source) -> None:
+        """``ignore RV001`` silences the rollback warning for its operation."""
+        source = build_migration().replace(
+            "        migrations.AddField(\n",
+            "        # safe-migrations: ignore RV001 -- rollback reviewed\n"
+            "        migrations.AddField(\n",
+            1,
+        )
+        baseline, _ = analyze_migration_source(build_migration(), check_reverse=True)
+        found, analyzer = analyze_migration_source(source, check_reverse=True)
+
+        assert "RV001" in baseline
+        assert "RV001" not in found
+        assert [r.rule_id for r in analyzer.suppression_records] == ["RV001"]
+
+    def test_trailing_directive_does_not_bleed(self, analyze_migration_source) -> None:
+        """A directive on one operation's line leaves the next ones checked."""
+        operations = "\n".join(
+            f'        migrations.AddField("user", "{name}", '
+            f"models.CharField(max_length=5)),{comment}"
+            for name, comment in [
+                ("a", "  # safe-migrations: ignore SM001"),
+                ("b", ""),
+                ("c", ""),
+            ]
+        )
+        source = (
+            "from django.db import migrations, models\n\n\n"
+            "class Migration(migrations.Migration):\n"
+            "    dependencies = []\n"
+            f"    operations = [\n{operations}\n    ]\n"
+        )
+        _, analyzer = analyze_migration_source(source)
+        sm001_lines = [
+            i.line_number for i in analyzer.test_issues if i.rule_id == "SM001"
+        ]
+
+        assert sorted(sm001_lines) == [8, 9]
+        report = format_suppression_report(analyzer.suppression_records)
+        assert report.startswith("Suppressed 1 check(s)")
 
 
 class ExplodingRule(BaseRule):
@@ -725,56 +730,20 @@ class TestSuppressedRulesAreNotRun:
 class TestSuppressionAnchoring:
     """Unit-level checks on where a directive is allowed to start."""
 
-    def test_directive_must_start_the_comment(self) -> None:
-        """A directive preceded by anything inside the comment is inert."""
-        assert parse_suppression_comment("# # safe-migrations: ignore all", 1) is None
-        assert (
-            parse_suppression_comment("# see `# safe-migrations: ignore all`", 1)
-            is None
-        )
-        assert (
-            parse_suppression_comment("# TODO: safe-migrations: ignore all", 1) is None
-        )
-
-    def test_trailing_comment_still_parses(self) -> None:
-        """A directive after code on the same line remains valid."""
-        result = parse_suppression_comment("    ),  # safe-migrations: ignore SM002", 3)
-
-        assert result is not None
-        assert result.rules == {"SM002"}
-
-    def test_string_literals_are_skipped(self) -> None:
-        """Directives inside strings are not parsed out of a real file."""
-        content = (
-            '"""Do not use\n'
-            "# safe-migrations: ignore-migration all\n"
-            'in this project."""\n'
-            'SQL = "-- # safe-migrations: ignore-migration all"\n'
-        )
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".py", delete=False, encoding="utf-8"
-        ) as f:
-            f.write(content)
-            f.flush()
-
-            assert get_suppressions_from_file(f.name) == {}
-
-    def test_untokenizable_file_falls_back_without_crashing(self) -> None:
+    def test_untokenizable_file_falls_back_without_crashing(self, tmp_path) -> None:
         """A syntax error degrades to the anchored line scan, not an exception."""
-        content = (
+        path = tmp_path / "broken.py"
+        path.write_text(
             "def broken(:\n"
             "# safe-migrations: ignore SM001\n"
-            "# # safe-migrations: ignore SM002\n"
+            "# # safe-migrations: ignore SM002\n",
+            encoding="utf-8",
         )
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".py", delete=False, encoding="utf-8"
-        ) as f:
-            f.write(content)
-            f.flush()
 
-            result = get_suppressions_from_file(f.name)
+        result = get_suppressions_from_file(str(path))
 
-        assert 2 in result
         assert result[2].rules == {"SM001"}
         # The commented-out directive stays inert in the fallback path too.
         assert 3 not in result
+        # Without a parsable operations list the previous placement rule applies.
+        assert result.bindings is None

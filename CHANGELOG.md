@@ -20,7 +20,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directive's file, line, rule, scope and reason, so a clean run cannot be
   confused with a silently skipped one. A directive that names rules gets one
   line per rule; an `all` directive gets a single `all` line. stderr keeps
-  machine-readable stdout intact.
+  machine-readable stdout intact. Each line also names the operation an
+  `ignore` directive silenced, and records are kept per (directive,
+  operation), so the count is the number of checks that did not run.
+- **Directives can name `RV0xx` and custom rule IDs.** Any ID of letters plus
+  three digits is accepted (`ignore RV001`, `ignore MY001` for an
+  `EXTRA_RULES` rule) and checked against the registered rules, including
+  `EXTRA_RULES` and the `RV0xx` family; previously only `SM` IDs parsed, and a
+  registered custom ID was warned about as unknown.
+- **Malformed directives are reported.** A comment that starts with
+  `# safe-migrations:` but does not parse suppresses nothing and logs a
+  warning naming the file and line, as does an `ignore` directive that is not
+  on or directly above an operation.
+
+### Fixed
+
+- **An `ignore` directive now covers exactly one operation.** A directive at
+  the end of an operation's first line also silenced the operations starting
+  on the next two lines (and was reported as one suppressed check). It now
+  covers that operation only; a directive on its own line covers the next
+  operation when only blank lines and comments lie between them, and a
+  directive just above `operations = [` keeps covering the first operation.
+  Operations that were silenced by accident are checked again, so a project
+  that relied on the spill-over can see new findings.
+- **Directive syntax is anchored at both ends.** Text after the rule IDs other
+  than `-- reason` made the directive keep its first ID and drop the rest:
+  `ignore SM0010` suppressed SM001, `ignore allowed-by-reviewer` meant
+  `ignore all`, and `ignore SM001 reviewed by DBA` suppressed SM001. These now
+  suppress nothing and are warned about (write `ignore SM001 -- reviewed by
+  DBA`). Rule IDs may be separated by commas or spaces, so `ignore SM001
+  SM002` now suppresses both rules instead of only SM001.
+- With `--check-reverse`, an `all` directive was reported both as `all` and
+  once per `RV0xx` rule; the reverse pass now uses the same label and
+  de-duplication as the forward pass.
 
 ### Changed
 

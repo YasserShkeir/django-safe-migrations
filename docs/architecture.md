@@ -329,8 +329,12 @@ directives once, then asks which directive, if any, covers a rule at an
 operation; covered rules are skipped and recorded for the stderr report:
 
 ```python
-def get_suppressions_for_migration(migration) -> dict[int, Suppression]:
-    """Map line number -> directive, from real comments in the file."""
+def get_suppressions_for_migration(migration) -> SuppressionMap:
+    """Map line number -> directive, from real comments in the file.
+
+    A dict subclass whose ``bindings`` attribute maps each ``ignore``
+    directive to the one operation it covers.
+    """
     ...
 
 def find_suppression(

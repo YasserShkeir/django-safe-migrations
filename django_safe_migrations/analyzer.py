@@ -17,6 +17,7 @@ from django_safe_migrations.rules.base import BaseRule, Issue
 from django_safe_migrations.suppression import (
     Suppression,
     SuppressionRecord,
+    SuppressionScope,
     find_migration_suppression,
     find_suppression,
     get_suppressions_for_migration,
@@ -92,7 +93,7 @@ class MigrationAnalyzer:
         # the repeats a whole-file directive would otherwise produce (once per
         # rule per operation).
         self.suppression_records: list[SuppressionRecord] = []
-        self._suppression_keys: set[tuple[str, str, int, str]] = set()
+        self._suppression_keys: set[tuple[str, str, int, str, int]] = set()
         # Memoise per-file SHA-256 so each migration file is hashed once per run
         # even though it appears in many migrations' dependency closures.
         self._file_hash_memo: dict[str, str] = {}
@@ -130,6 +131,7 @@ class MigrationAnalyzer:
         file_path: Optional[str],
         app_label: Optional[str],
         migration_name: Optional[str],
+        operation_line: Optional[int] = None,
     ) -> None:
         """Record that an inline comment silenced a check.
 
@@ -144,6 +146,8 @@ class MigrationAnalyzer:
             file_path: The migration file.
             app_label: The app label.
             migration_name: The migration name.
+            operation_line: First line of the operation that was not checked,
+                for an operation-scoped directive.
         """
         record = SuppressionRecord(
             rule_id=suppression.report_rule_id(rule_id),
@@ -153,6 +157,11 @@ class MigrationAnalyzer:
             file_path=file_path,
             app_label=app_label,
             migration_name=migration_name,
+            operation_line=(
+                operation_line
+                if suppression.scope is SuppressionScope.OPERATION
+                else None
+            ),
         )
         key = record._key()
         if key in self._suppression_keys:
@@ -474,6 +483,7 @@ class MigrationAnalyzer:
                     file_path=file_path,
                     app_label=app_label,
                     migration_name=migration_name,
+                    operation_line=operation_line,
                 )
                 continue
 

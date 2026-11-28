@@ -58,6 +58,22 @@ migrations.AddIndex(
 migrations.AlterField(...)
 ```
 
+### A Suppression Comment Has No Effect
+
+**Symptom**: A finding is still reported although the migration has a
+`# safe-migrations: ignore ...` comment.
+
+**Checklist**:
+
+1. Look for a warning on stderr naming the comment's line. A malformed
+   directive (`ignore SM0010`, `ignore SM001 reviewed`, `ignore-migrations`)
+   or one naming an unknown rule suppresses nothing.
+2. An `ignore` directive covers exactly one operation: the one whose first line
+   it ends, or the next operation below it with only blank lines and comments
+   in between. A comment inside an operation's arguments covers nothing.
+3. To silence a rule for every operation of a migration, use
+   `# safe-migrations: ignore-migration SM001`.
+
 ## Configuration Issues
 
 ### "Unknown rule ID" Warnings

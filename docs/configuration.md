@@ -275,13 +275,21 @@ You can suppress specific rules on a per-operation basis using inline comments i
 ```python
 # safe-migrations: ignore SM001
 # safe-migrations: ignore SM001, SM002
+# safe-migrations: ignore SM001 SM002
 # safe-migrations: ignore SM001 -- reason for suppression
 # safe-migrations: ignore all
+# safe-migrations: ignore RV001 -- rollback reviewed (see --check-reverse)
+# safe-migrations: ignore MY001 -- a custom rule from EXTRA_RULES
 ```
+
+A rule ID is letters followed by three digits (`SM001`, `RV001`, or a custom
+rule's ID such as `MY001`). Separate several IDs with commas or spaces. The
+comment must consist of the directive only: put any explanation after `--`.
 
 ### Usage
 
-Place the suppression comment on the line immediately before the operation, or on the same line:
+Place the suppression comment on its own line directly above the operation, or
+at the end of the operation's first line:
 
 ```python
 operations = [
@@ -302,6 +310,23 @@ operations = [
         model_name='setting',
         index=models.Index(fields=['key'], name='setting_key_idx'),
     ),
+]
+```
+
+A directive covers exactly **one** operation:
+
+- a comment at the end of an operation's first line covers that operation only;
+- a comment on its own line covers the next operation, as long as only blank
+  lines and comments lie between them (several directives can be stacked above
+  one operation).
+
+A directive anywhere else (for example inside an operation's arguments) covers
+nothing, and a warning names its line.
+
+```python
+operations = [
+    migrations.AddField("item", "a", models.CharField(max_length=5)),  # safe-migrations: ignore SM001
+    migrations.AddField("item", "b", models.CharField(max_length=5)),  # still checked
 ]
 ```
 
@@ -340,8 +365,24 @@ rules suppressible per operation. Prefer specific rule IDs over
 
 `ignore all` and `ignore-migration all` mean *all rules*, including the `RV0xx`
 reverse-safety family reported by `--check-reverse`. Individual `RV0xx` rules
-cannot be named in a directive — the syntax only accepts `SM` IDs — so use
-`all` if you need to silence a rollback warning.
+can also be named, e.g. `# safe-migrations: ignore RV001 -- column is unused`.
+
+### Malformed Directives
+
+A comment that starts with `# safe-migrations:` but does not match the syntax
+suppresses **nothing** and is logged as a warning naming the file and line.
+This catches typos that would otherwise silently disable, or silently fail to
+disable, a check:
+
+```text
+myapp/migrations/0007_x.py:12: malformed safe-migrations directive '# safe-migrations: ignore SM0010' suppresses nothing. ...
+```
+
+Examples of malformed directives: `ignore SM0010`, `ignore SM001SM002`,
+`ignore-migrations SM038`, `ignore allowed-by-reviewer`, and
+`ignore SM001 reviewed by DBA` (write `ignore SM001 -- reviewed by DBA`). A
+well-formed directive naming an ID that no rule has (`ignore SM999`) is warned
+about as an unknown rule and suppresses nothing.
 
 ### Where a Directive Counts
 
@@ -374,15 +415,17 @@ anchored line scan rather than failing the run.
 
 Every check a directive silences is reported on **stderr**, so a clean run can
 never be confused with a silently skipped one. Each line names the directive's
-file, line, rule and scope, plus the reason when one is given. A suppressed rule
-is skipped rather than run, so the report counts *checks that did not run*, not
-confirmed findings. A directive that names rules gets one line per named rule;
-`ignore all` / `ignore-migration all` gets a single `all` line:
+file, line, rule and scope, the operation it silenced (for an `ignore`
+directive that is not on the operation's own line), and the reason when one is
+given. A suppressed rule is skipped rather than run, so the report counts
+*checks that did not run*, not confirmed findings. A directive that names rules
+gets one line per named rule; `ignore all` / `ignore-migration all` gets a
+single `all` line:
 
 ```text
 Suppressed 2 check(s) via inline comments:
   myapp/migrations/0007_backfill.py (myapp/0007_backfill):5 SM038 [migration] -- reviewed by DBA
-  myapp/migrations/0007_backfill.py (myapp/0007_backfill):18 SM007 [operation] -- idempotent
+  myapp/migrations/0007_backfill.py (myapp/0007_backfill):17 SM007 [operation] (operation on line 18) -- idempotent
 ```
 
 stderr is used so the report never corrupts machine-readable stdout
