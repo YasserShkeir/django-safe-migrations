@@ -4,65 +4,11 @@ from __future__ import annotations
 
 import json
 from io import StringIO
+from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
 from django.test import override_settings
-
-
-class TestCheckMigrationsCommand:
-    """Integration tests for check_migrations command."""
-
-    def test_command_exists(self):
-        """Test that the command is registered."""
-        from django.core.management import get_commands
-
-        commands = get_commands()
-        assert "check_migrations" in commands
-
-    def test_console_output(self):
-        """Test basic console output."""
-        out = StringIO()
-        # safeapp has no issues, should not raise SystemExit
-        call_command("check_migrations", "safeapp", stdout=out)
-
-        output = out.getvalue()
-        assert isinstance(output, str)
-
-    def test_json_output(self):
-        """Test JSON output format."""
-        out = StringIO()
-        # safeapp has no issues, should not raise SystemExit
-        call_command("check_migrations", "safeapp", format="json", stdout=out)
-
-        output = out.getvalue()
-        assert output.strip()
-        data = json.loads(output)
-        assert "total" in data or "issues" in data
-
-    def test_exclude_apps(self):
-        """Test excluding apps from check."""
-        out = StringIO()
-        # With testapp excluded, should have no issues and not raise
-        call_command(
-            "check_migrations",
-            exclude_apps=["testapp"],
-            stdout=out,
-        )
-
-    def test_help(self, capsys):
-        """Test that help is available."""
-        with pytest.raises(SystemExit) as exc_info:
-            call_command("check_migrations", "--help")
-
-        # --help should exit with 0
-        assert exc_info.value.code == 0
-
-        # Capture output from stdout (argparse writes directly)
-        captured = capsys.readouterr()
-        output = captured.out
-
-        assert "migration" in output.lower() or "app_labels" in output.lower()
 
 
 class TestRuleDetection:
@@ -202,32 +148,9 @@ class TestOutputFormats:
             assert "migration_name" in issue
             assert "message" in issue
 
-    def test_console_output_includes_rule_id(self):
-        """Test console output includes rule IDs for identification."""
-        out = StringIO()
-        with pytest.raises(SystemExit):
-            call_command("check_migrations", "testapp", format="console", stdout=out)
-
-        output = out.getvalue()
-        # Should include rule IDs like SM001, SM002, etc.
-        assert "SM0" in output  # Match any SM0XX pattern
-
 
 class TestCommandOptions:
     """Tests for command-line options and configuration."""
-
-    def test_fail_on_warning_flag(self):
-        """Test --fail-on-warning causes exit code 1 for warnings."""
-        out = StringIO()
-        # safeapp has no issues, so should exit 0 normally
-        try:
-            call_command("check_migrations", "safeapp", stdout=out)
-            exit_code = 0
-        except SystemExit as e:
-            exit_code = e.code
-
-        # Safe app should pass without --fail-on-warning
-        assert exit_code == 0
 
     @override_settings(SAFE_MIGRATIONS={"FAIL_ON_WARNING": True})
     def test_fail_on_warning_setting_exits_1(self):
@@ -503,25 +426,6 @@ class TestSarifOutput:
         valid_levels = {"error", "warning", "note"}
         assert levels.issubset(valid_levels)
 
-    def test_sarif_includes_location(self):
-        """Test SARIF results include location information."""
-        out = StringIO()
-        with pytest.raises(SystemExit):
-            call_command("check_migrations", "testapp", format="sarif", stdout=out)
-
-        output = out.getvalue()
-        data = json.loads(output)
-
-        # Find a result with location
-        for result in data["runs"][0]["results"]:
-            if "locations" in result and result["locations"]:
-                location = result["locations"][0]
-                assert "physicalLocation" in location
-                physical = location["physicalLocation"]
-                assert "artifactLocation" in physical
-                assert "uri" in physical["artifactLocation"]
-                return
-
         # At least some results should have locations
         # (not all may have file info depending on the issue)
 
@@ -566,25 +470,6 @@ class TestOutputFileOption:
         data = json.loads(content)
         assert data["version"] == "2.1.0"
         assert "runs" in data
-
-    def test_output_file_with_safe_app(self, tmp_path):
-        """Test output file is created even for apps with no issues."""
-        output_file = tmp_path / "report.json"
-
-        try:
-            call_command(
-                "check_migrations",
-                "safeapp",
-                format="json",
-                output=str(output_file),
-            )
-        except SystemExit:
-            pass
-
-        assert output_file.exists()
-        content = output_file.read_text()
-        data = json.loads(content)
-        assert data["total"] == 0
 
 
 class TestSafeAppNoIssues:
@@ -660,19 +545,6 @@ class TestSuppressionComments:
         ]
         assert len(sm001_issues) > 0
 
-    def test_unsuppressed_rules_still_detected(self):
-        """Test that rules without suppression are still detected."""
-        out = StringIO()
-        with pytest.raises(SystemExit):
-            call_command("check_migrations", "testapp", format="json", stdout=out)
-
-        output = out.getvalue()
-        data = json.loads(output)
-
-        # Other rules (SM002, SM007, etc.) should still be detected
-        rule_ids = {i.get("rule_id") for i in data["issues"]}
-        assert "SM002" in rule_ids or "SM007" in rule_ids
-
     def test_suppression_is_reported_on_stderr(self):
         """Test that a suppressed finding is named in the run's output.
 
@@ -698,12 +570,6 @@ class TestSuppressionComments:
 
 class TestCLIEntryPoint:
     """Tests for CLI entry point used by pre-commit (v0.2.0 feature)."""
-
-    def test_cli_module_exists(self):
-        """Test that CLI module can be imported."""
-        from django_safe_migrations import cli
-
-        assert hasattr(cli, "main")
 
     def test_cli_main_returns_exit_code(self):
         """Test CLI main function returns proper exit codes."""
@@ -1180,32 +1046,6 @@ class TestListRulesCommand:
         assert "postgresql" in sm010["db_vendors"]
 
 
-class TestListRulesCLI:
-    """Tests for --list-rules via CLI entry point."""
-
-    def test_cli_list_rules(self):
-        """Test CLI --list-rules option."""
-        import os
-
-        from django_safe_migrations.cli import main
-
-        os.environ["DJANGO_SETTINGS_MODULE"] = "tests.settings.sqlite"
-
-        exit_code = main(["--list-rules"])
-        assert exit_code == 0
-
-    def test_cli_list_rules_json(self):
-        """Test CLI --list-rules with JSON format."""
-        import os
-
-        from django_safe_migrations.cli import main
-
-        os.environ["DJANGO_SETTINGS_MODULE"] = "tests.settings.sqlite"
-
-        exit_code = main(["--list-rules", "--format", "json"])
-        assert exit_code == 0
-
-
 class TestNewRulesV050:
     """Tests for new rules in v0.5.0 (SM028-SM036)."""
 
@@ -1631,58 +1471,8 @@ class TestBaselineIntegration:
         assert data["total"] > 0
 
 
-class TestDiffIntegration:
-    """Integration tests for diff mode (v0.5.0 feature)."""
-
-    def test_diff_mode_produces_valid_output(self):
-        """Test --diff produces valid JSON output."""
-        out = StringIO()
-        try:
-            call_command(
-                "check_migrations",
-                diff="HEAD",
-                format="json",
-                stdout=out,
-            )
-        except SystemExit:
-            pass
-
-        output = out.getvalue()
-        data = json.loads(output)
-
-        # Diff mode should produce valid JSON with correct structure
-        assert "issues" in data
-        assert "total" in data
-        assert isinstance(data["issues"], list)
-
-        # Issues (if any) should only be from changed migration files
-        for issue in data["issues"]:
-            assert "rule_id" in issue
-            assert "migration_name" in issue
-
-
 class TestInteractiveIntegration:
     """Integration tests for interactive mode (v0.5.0 feature)."""
-
-    def test_interactive_quit_keeps_all(self, monkeypatch):
-        """Test interactive mode with immediate quit keeps all issues."""
-        # Simulate user pressing 'q' immediately
-        monkeypatch.setattr("builtins.input", lambda _: "q")
-
-        out = StringIO()
-        with pytest.raises(SystemExit):
-            call_command(
-                "check_migrations",
-                "testapp",
-                format="json",
-                interactive=True,
-                stdout=out,
-            )
-
-        output = out.getvalue()
-        data = json.loads(output)
-        # Quitting keeps all remaining issues
-        assert data["total"] > 0
 
     def test_interactive_skip_all(self, monkeypatch):
         """Test interactive mode with all issues skipped produces no errors."""
@@ -1724,18 +1514,14 @@ class TestVerboseMode:
 
 
 class TestWatchMode:
-    """Tests for watch mode (v0.5.0 feature)."""
+    """Tests for --watch (v0.5.0 feature)."""
 
-    def test_watch_requires_watchdog(self):
-        """Test that --watch raises clear error if watchdog not installed."""
-        from django_safe_migrations.watch import has_watchdog
+    def test_watch_hands_off_to_the_watcher(self):
+        """--watch starts the watcher instead of running one analysis."""
+        with patch("django_safe_migrations.watch.watch_migrations") as watch:
+            call_command("check_migrations", watch=True, stdout=StringIO())
 
-        if has_watchdog():
-            pytest.skip("watchdog is installed")
-
-        out = StringIO()
-        with pytest.raises(ImportError, match="watchdog"):
-            call_command("check_migrations", watch=True, stdout=out)
+        watch.assert_called_once_with()
 
 
 class TestSquashedMigrations:

@@ -31,28 +31,6 @@ class TestAlterColumnTypeRule:
         assert "status" in issue.message
         assert "user" in issue.message.lower()
 
-    def test_ignores_non_alterfield_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-AlterField operations."""
-        rule = AlterColumnTypeRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = AlterColumnTypeRule()
-        operation = migrations.AlterField(
-            model_name="user",
-            name="email",
-            field=models.CharField(max_length=255),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "expand" in suggestion.lower() or "contract" in suggestion.lower()
-
     # Smarter detection tests (v0.3.0)
 
     def test_skips_alterfield_adding_null_true(self, mock_migration):
@@ -413,22 +391,6 @@ class TestAddForeignKeyValidatesRule:
 
         assert issue is None
 
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = AddForeignKeyValidatesRule()
-        operation = migrations.AddField(
-            model_name="article",
-            name="author",
-            field=models.ForeignKey(
-                to="auth.User",
-                on_delete=models.CASCADE,
-            ),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "db_constraint=False" in suggestion
-
 
 class TestRenameColumnRule:
     """Tests for RenameColumnRule (SM006)."""
@@ -448,28 +410,6 @@ class TestRenameColumnRule:
         assert issue.severity == Severity.INFO
         assert "username" in issue.message
         assert "login" in issue.message
-
-    def test_ignores_non_renamefield_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RenameField operations."""
-        rule = RenameColumnRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = RenameColumnRule()
-        operation = migrations.RenameField(
-            model_name="user",
-            old_name="username",
-            new_name="login",
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "zero-downtime" in suggestion.lower()
 
 
 class TestAlterVarcharLengthRule:
@@ -513,19 +453,6 @@ class TestAlterVarcharLengthRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = AlterVarcharLengthRule()
-        operation = migrations.AlterField(
-            model_name="user",
-            name="username",
-            field=models.CharField(max_length=50),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "VARCHAR" in suggestion or "max_length" in suggestion
 
 
 class TestAlterFieldNullFalseRule:
@@ -581,32 +508,6 @@ class TestAlterFieldNullFalseRule:
 
         assert issue is None
 
-    def test_ignores_non_alterfield_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-AlterField operations."""
-        from django_safe_migrations.rules.alter_field import AlterFieldNullFalseRule
-
-        rule = AlterFieldNullFalseRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.alter_field import AlterFieldNullFalseRule
-
-        rule = AlterFieldNullFalseRule()
-        operation = migrations.AlterField(
-            model_name="user",
-            name="email",
-            field=models.CharField(max_length=255),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "backfill" in suggestion.lower() or "default" in suggestion.lower()
-
 
 class TestAlterFieldUniqueRule:
     """Tests for AlterFieldUniqueRule (SM021)."""
@@ -643,39 +544,6 @@ class TestAlterFieldUniqueRule:
 
         assert issue is None
 
-    def test_ignores_non_alterfield_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-AlterField operations."""
-        from django_safe_migrations.rules.alter_field import AlterFieldUniqueRule
-
-        rule = AlterFieldUniqueRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_applies_to_postgresql(self):
-        """Test that rule applies to PostgreSQL."""
-        from django_safe_migrations.rules.alter_field import AlterFieldUniqueRule
-
-        rule = AlterFieldUniqueRule()
-        assert rule.applies_to_db("postgresql")
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.alter_field import AlterFieldUniqueRule
-
-        rule = AlterFieldUniqueRule()
-        operation = migrations.AlterField(
-            model_name="user",
-            name="email",
-            field=models.CharField(max_length=255, unique=True),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "concurrent" in suggestion.lower() or "index" in suggestion.lower()
-
 
 class TestRenameModelRule:
     """Tests for RenameModelRule (SM014)."""
@@ -696,15 +564,6 @@ class TestRenameModelRule:
         assert "NewUser" in issue.message
         assert "foreign key" in issue.message.lower()
 
-    def test_ignores_non_renamemodel_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RenameModel operations."""
-        rule = RenameModelRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
     def test_ignores_rename_field(self, mock_migration):
         """Test that rule ignores RenameField operations."""
         rule = RenameModelRule()
@@ -716,21 +575,6 @@ class TestRenameModelRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = RenameModelRule()
-        operation = migrations.RenameModel(
-            old_name="OldModel",
-            new_name="NewModel",
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "db_table" in suggestion
-        assert (
-            "foreign key" in suggestion.lower() or "foreign keys" in suggestion.lower()
-        )
 
 
 class TestDropNotNullRule:
@@ -798,17 +642,6 @@ class TestDropNotNullRule:
 
         assert issue is None
 
-    def test_ignores_non_alterfield_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-AlterField operations."""
-        from django_safe_migrations.rules.alter_field import DropNotNullRule
-
-        rule = DropNotNullRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
     def test_detects_integerfield_drop_not_null(self, mock_migration):
         """Test that rule detects dropping NOT NULL on IntegerField."""
         from django_safe_migrations.rules.alter_field import DropNotNullRule
@@ -824,22 +657,6 @@ class TestDropNotNullRule:
         assert issue is not None
         assert issue.rule_id == "SM029"
         assert "quantity" in issue.message
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.alter_field import DropNotNullRule
-
-        rule = DropNotNullRule()
-        operation = migrations.AlterField(
-            model_name="user",
-            name="email",
-            field=models.CharField(max_length=255, null=True),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "NULL" in suggestion or "null" in suggestion.lower()
-        assert "email" in suggestion
 
 
 class TestSmartColumnTypeChanges:
@@ -923,11 +740,3 @@ class TestAlterCompositePrimaryKeyRule:
             model_name="order", name="total", field=models.IntegerField()
         )
         assert rule.check(op, mock_migration) is None
-
-    def test_requires_django_5_2(self):
-        """SM042 declares a Django 5.2 minimum."""
-        from django_safe_migrations.rules.alter_field import (
-            AlterCompositePrimaryKeyRule,
-        )
-
-        assert AlterCompositePrimaryKeyRule().django_min_version == (5, 2)

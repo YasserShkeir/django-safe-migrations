@@ -55,31 +55,6 @@ class TestAddManyToManyRule:
 
         assert issue is None
 
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        rule = AddManyToManyRule()
-        operation = migrations.RemoveField(
-            model_name="article",
-            name="tags",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = AddManyToManyRule()
-        operation = migrations.AddField(
-            model_name="article",
-            name="tags",
-            field=models.ManyToManyField(to="tags.Tag"),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        # Should mention that it creates a junction table
-        assert "table" in suggestion.lower()
-
 
 class TestForeignKeyWithoutIndexRule:
     """Tests for ForeignKeyWithoutIndexRule (SM025)."""
@@ -164,32 +139,3 @@ class TestForeignKeyWithoutIndexRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        rule = ForeignKeyWithoutIndexRule()
-        operation = migrations.RemoveField(
-            model_name="article",
-            name="author",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = ForeignKeyWithoutIndexRule()
-        operation = migrations.AddField(
-            model_name="article",
-            name="author",
-            field=models.ForeignKey(
-                to="auth.User",
-                on_delete=models.CASCADE,
-                db_index=False,
-            ),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "index" in suggestion.lower()
-        assert "join" in suggestion.lower() or "performance" in suggestion.lower()

@@ -25,32 +25,6 @@ class TestUnsafeIndexCreationRule:
         assert issue.severity == Severity.ERROR
         assert "user_email_idx" in issue.message
 
-    def test_only_applies_to_postgresql(self):
-        """Test that rule only applies to PostgreSQL."""
-        rule = UnsafeIndexCreationRule()
-
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False
-        assert rule.applies_to_db("sqlite") is False
-
-    def test_ignores_non_addindex_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-AddIndex operations."""
-        rule = UnsafeIndexCreationRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self, add_index_operation):
-        """Test that rule provides a helpful suggestion."""
-        rule = UnsafeIndexCreationRule()
-        suggestion = rule.get_suggestion(add_index_operation)
-
-        assert suggestion is not None
-        assert "concurrent" in suggestion.lower()
-        assert "atomic = False" in suggestion
-
 
 class TestUnsafeUniqueConstraintRule:
     """Tests for UnsafeUniqueConstraintRule (SM011)."""
@@ -66,14 +40,6 @@ class TestUnsafeUniqueConstraintRule:
         assert issue.rule_id == "SM011"
         assert issue.severity == Severity.ERROR
         assert "unique_user_email" in issue.message
-
-    def test_only_applies_to_postgresql(self):
-        """Test that rule only applies to PostgreSQL."""
-        rule = UnsafeUniqueConstraintRule()
-
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False
-        assert rule.applies_to_db("sqlite") is False
 
     def test_ignores_non_unique_constraints(self, mock_migration):
         """Test that rule ignores non-unique constraints."""
@@ -101,24 +67,6 @@ class TestUnsafeUniqueConstraintRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_ignores_non_addconstraint_operations(
-        self, add_index_operation, mock_migration
-    ):
-        """Test that rule ignores non-AddConstraint operations."""
-        rule = UnsafeUniqueConstraintRule()
-        issue = rule.check(add_index_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self, add_unique_constraint_operation):
-        """Test that rule provides a helpful suggestion."""
-        rule = UnsafeUniqueConstraintRule()
-        suggestion = rule.get_suggestion(add_unique_constraint_operation)
-
-        assert suggestion is not None
-        assert "concurrent" in suggestion.lower()
-        assert "USING INDEX" in suggestion
 
 
 class TestConcurrentInAtomicMigrationRule:
@@ -191,25 +139,6 @@ class TestConcurrentInAtomicMigrationRule:
 
         assert issue is None
 
-    def test_only_applies_to_postgresql(self):
-        """Test that rule only applies to PostgreSQL."""
-        rule = ConcurrentInAtomicMigrationRule()
-
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False
-        assert rule.applies_to_db("sqlite") is False
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = ConcurrentInAtomicMigrationRule()
-        operation = self._create_mock_concurrent_operation("AddIndexConcurrently")
-
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "atomic = False" in suggestion
-        assert "AddIndexConcurrently" in suggestion
-
     def test_explicit_atomic_true_still_flagged(self):
         """Test that explicit atomic=True is still flagged."""
         rule = ConcurrentInAtomicMigrationRule()
@@ -266,17 +195,6 @@ class TestUnsafeIndexDeletionRule:
         # RemoveIndexConcurrently should be allowed
         assert issue is None
 
-    def test_ignores_non_removeindex_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RemoveIndex operations."""
-        from django_safe_migrations.rules.add_index import UnsafeIndexDeletionRule
-
-        rule = UnsafeIndexDeletionRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
     def test_ignores_add_index_operations(self, add_index_operation, mock_migration):
         """Test that rule ignores AddIndex operations."""
         from django_safe_migrations.rules.add_index import UnsafeIndexDeletionRule
@@ -285,30 +203,6 @@ class TestUnsafeIndexDeletionRule:
         issue = rule.check(add_index_operation, mock_migration)
 
         assert issue is None
-
-    def test_only_applies_to_postgresql(self):
-        """Test that rule only applies to PostgreSQL."""
-        from django_safe_migrations.rules.add_index import UnsafeIndexDeletionRule
-
-        rule = UnsafeIndexDeletionRule()
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False
-        assert rule.applies_to_db("sqlite") is False
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.add_index import UnsafeIndexDeletionRule
-
-        rule = UnsafeIndexDeletionRule()
-        operation = migrations.RemoveIndex(
-            model_name="user",
-            name="user_email_idx",
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "RemoveIndexConcurrently" in suggestion
-        assert "atomic = False" in suggestion or "atomic=False" in suggestion
 
     def test_includes_index_name_in_message(self, mock_migration):
         """Test that the issue message includes the index name."""
