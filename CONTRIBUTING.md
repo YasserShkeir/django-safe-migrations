@@ -342,10 +342,8 @@ Documentation is in Markdown in the `docs/` directory.
 
 Releases are managed by maintainers. The process:
 
-1. Update version in:
-
-   - `pyproject.toml`
-   - `django_safe_migrations/__init__.py`
+1. Update `__version__` in `django_safe_migrations/__init__.py` (the only
+   place; `pyproject.toml` reads it via hatch's dynamic version).
 
 2. Update `CHANGELOG.md`
 
