@@ -22,11 +22,8 @@ test-cov:  ## Run tests with coverage
 test-parallel:  ## Run tests in parallel
 	pytest tests -n auto -v
 
-lint:  ## Run linters
-	black --check django_safe_migrations tests
-	isort --check-only django_safe_migrations tests
-	flake8 django_safe_migrations tests
-	bandit -r django_safe_migrations -c pyproject.toml
+lint:  ## Run all pre-commit hooks (black, isort, flake8, bandit, mypy, markdown)
+	pre-commit run --all-files
 
 format:  ## Format code
 	black django_safe_migrations tests

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-safe-migrations"
-version = "0.7.1"
+dynamic = ["version"]
 description = "Detect unsafe Django migrations before they break production"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -55,14 +55,17 @@ dev = [
     "pytest-django>=4.5",
     "pytest-cov>=4.0",
     "pytest-xdist>=3.0",
-    "black>=22.0",
-    "flake8>=5.0",
+    "jsonschema>=4.0",
+    # Formatters, linters and mypy are pinned to the revs in
+    # .pre-commit-config.yaml so local runs, CI and the hooks agree.
+    "black==26.10.1; python_version >= '3.10'",
+    "flake8==7.0.0",
     "flake8-docstrings>=1.7",
-    "isort>=5.0",
-    "mypy>=1.0",
+    "isort==5.13.2",
+    "mypy==1.9.0",
     "pre-commit>=2.20",
     "django-stubs>=4.0",
-    "bandit>=1.7",
+    "bandit==1.7.8",
     "build>=0.8",
     "twine>=4.0",
 ]
@@ -81,6 +84,9 @@ Funding = "https://www.yasser-shkeir.com/donate"
 
 [project.scripts]
 check-migrations = "django_safe_migrations.cli:main"
+
+[tool.hatch.version]
+path = "django_safe_migrations/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["django_safe_migrations"]

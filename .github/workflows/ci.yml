@@ -101,6 +101,37 @@ jobs:
           - python-version: "3.15"
             django-version: "6.1"
 
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install "Django~=${{ matrix.django-version }}.0"
+
+      # The rules are static analysis, so the matrix runs on SQLite; the
+      # database backends get one job each below.
+      - name: Run tests with SQLite
+        run: |
+          pytest tests -v --cov=django_safe_migrations --cov-report=xml -n auto
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        if: matrix.python-version == '3.12' && matrix.django-version == '4.2'
+        with:
+          files: ./coverage.xml
+          fail_ci_if_error: false
+
+  test-postgres:
+    name: Test (PostgreSQL 15, Python 3.15, Django 6.1)
+    runs-on: ubuntu-latest
+    needs: lint
     services:
       postgres:
         image: postgres:15
@@ -116,8 +147,38 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" "Django~=6.1.0" "psycopg[binary]"
+
+      - name: Run tests with PostgreSQL
+        env:
+          USE_POSTGRES: "1"
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        run: |
+          pytest tests -v -n auto
+
+  test-mysql:
+    name: Test (MySQL 8.4, Python 3.15, Django 6.1)
+    runs-on: ubuntu-latest
+    needs: lint
+    services:
       mysql:
-        image: mysql:8.0
+        # Django 6.1 requires MySQL 8.4+
+        image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: mysql
           MYSQL_DATABASE: test_db
@@ -132,51 +193,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.15"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-          pip install "Django~=${{ matrix.django-version }}.0"
+          pip install -e ".[dev]" "Django~=6.1.0" mysqlclient
 
-      - name: Run tests with SQLite
-        run: |
-          pytest tests -v --cov=django_safe_migrations --cov-report=xml -n auto
-
-      - name: Run tests with PostgreSQL
-        env:
-          USE_POSTGRES: "1"
-          POSTGRES_HOST: localhost
-          POSTGRES_PORT: 5432
-          POSTGRES_DB: test_db
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        run: |
-          pip install psycopg2-binary
-          pytest tests -v -n auto
-
+      # tests/settings/mysql.py reads the MYSQL_* variables below.
       - name: Run tests with MySQL
         env:
-          USE_MYSQL: "1"
+          DJANGO_SETTINGS_MODULE: tests.settings.mysql
           MYSQL_HOST: 127.0.0.1
           MYSQL_PORT: 3306
-          MYSQL_DATABASE: test_db
+          MYSQL_DB: test_db
           MYSQL_USER: root
           MYSQL_PASSWORD: mysql
         run: |
-          pip install mysqlclient
           pytest tests -v -n auto
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
-        if: matrix.python-version == '3.12' && matrix.django-version == '4.2'
-        with:
-          files: ./coverage.xml
-          fail_ci_if_error: false
 
   typecheck:
     name: Type Check
@@ -201,7 +238,7 @@ jobs:
   build:
     name: Build Package
     runs-on: ubuntu-latest
-    needs: [test, typecheck]
+    needs: [test, test-postgres, test-mysql, typecheck]
     steps:
       - uses: actions/checkout@v7
 
