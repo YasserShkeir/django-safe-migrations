@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
 import os
-import tempfile
 from unittest.mock import MagicMock, patch
 
-from django.db import migrations, models
+import pytest
+from django.db import connection, migrations, models
 
 from django_safe_migrations.utils import (
     _get_operation_line_number_ast,
@@ -18,223 +19,79 @@ from django_safe_migrations.utils import (
     resolve_field_before_operation,
 )
 
-
-class TestFormatOperationName:
-    """Tests for format_operation_name function."""
-
-    def test_formats_addfield_with_model_and_name(self):
-        """Test formatting AddField with model_name and name."""
-        operation = migrations.AddField(
-            model_name="user",
-            name="email",
-            field=models.CharField(max_length=255),
-        )
-        result = format_operation_name(operation)
-
-        assert result == "AddField(user.email)"
-
-    def test_formats_deletmodel_with_name_only(self):
-        """Test formatting DeleteModel with name only."""
-        operation = migrations.DeleteModel(name="OldModel")
-        result = format_operation_name(operation)
-
-        assert result == "DeleteModel(OldModel)"
-
-    def test_formats_removefield_with_model_and_name(self):
-        """Test formatting RemoveField with model_name and name."""
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="old_field",
-        )
-        result = format_operation_name(operation)
-
-        assert result == "RemoveField(user.old_field)"
-
-    def test_formats_runsql_without_model_or_name(self):
-        """Test formatting RunSQL without model_name or name."""
-        operation = migrations.RunSQL(sql="SELECT 1")
-        result = format_operation_name(operation)
-
-        assert result == "RunSQL"
-
-    def test_formats_addindex_with_model_name(self):
-        """Test formatting AddIndex with model_name."""
-        operation = migrations.AddIndex(
-            model_name="user",
-            index=models.Index(fields=["email"], name="user_email_idx"),
-        )
-        result = format_operation_name(operation)
-
-        # AddIndex has model_name but not name attribute
-        assert "AddIndex" in result
-        assert "user" in result
-
-    def test_formats_renamefield(self):
-        """Test formatting RenameField."""
-        operation = migrations.RenameField(
-            model_name="user",
-            old_name="username",
-            new_name="login",
-        )
-        result = format_operation_name(operation)
-
-        assert "RenameField" in result
-        assert "user" in result
+INITIAL = "tests.test_project.testapp.migrations.0001_initial"
 
 
-class TestGetMigrationFilePath:
-    """Tests for get_migration_file_path function."""
-
-    def test_returns_none_when_module_has_no_file(self):
-        """Test returns None when module has no __file__ attribute."""
-        migration = MagicMock()
-        migration.__module__ = "builtins"  # builtins module has no __file__
-        result = get_migration_file_path(migration)
-
-        # builtins has no __file__, so should return None
-        assert result is None
-
-    def test_returns_path_for_real_migration(self):
-        """Test returns file path for real migration with __module__."""
-        # Use a real migration from our test project
-        import importlib
-
-        initial_migration = importlib.import_module(
-            "tests.test_project.testapp.migrations.0001_initial"
-        )
-
-        migration = initial_migration.Migration
-        result = get_migration_file_path(migration)
-
-        assert result is not None
-        assert "0001_initial.py" in result
-        assert os.path.exists(result)
-
-    def test_returns_none_for_import_error(self):
-        """Test returns None when module import fails."""
-        migration = MagicMock()
-        migration.__module__ = "nonexistent.module.path"
-        result = get_migration_file_path(migration)
-
-        assert result is None
-
-
-class TestGetOperationLineNumber:
-    """Tests for get_operation_line_number function."""
-
-    def test_finds_first_operation_line_number(self):
-        """Test finding line number of first operation."""
-        # Use a real migration from our test project
-        import importlib
-
-        initial_migration = importlib.import_module(
-            "tests.test_project.testapp.migrations.0001_initial"
-        )
-
-        migration = initial_migration.Migration
-        result = get_operation_line_number(migration, 0)
-
-        # Should find a line number (exact value depends on file content)
-        assert result is None or isinstance(result, int)
-
-    def test_returns_none_for_nonexistent_file(self):
-        """Test returns None when migration file doesn't exist."""
-        migration = MagicMock()
-        migration.__module__ = "nonexistent.module"
-        result = get_operation_line_number(migration, 0)
-
-        assert result is None
-
-    def test_returns_none_for_invalid_operation_index(self):
-        """Test returns None for operation index out of range."""
-        import importlib
-
-        initial_migration = importlib.import_module(
-            "tests.test_project.testapp.migrations.0001_initial"
-        )
-
-        migration = initial_migration.Migration
-        # Use a very high index that doesn't exist
-        result = get_operation_line_number(migration, 999)
-
-        assert result is None
-
-    def test_parses_migration_file_with_operations(self):
-        """Test parsing a migration file with multiple operations."""
-        # Create a temporary migration file
-        migration_content = """
-from django.db import migrations, models
-
-class Migration:
-    dependencies = []
-
-    operations = [
-        migrations.CreateModel(
-            name="TestModel",
-            fields=[
-                ("id", models.AutoField(primary_key=True)),
-            ],
+@pytest.mark.parametrize(
+    "operation,expected",
+    [
+        (
+            migrations.AddField("user", "email", models.CharField(max_length=255)),
+            "AddField(user.email)",
         ),
-        migrations.AddField(
-            model_name="testmodel",
-            name="email",
-            field=models.CharField(max_length=255),
+        (migrations.DeleteModel(name="OldModel"), "DeleteModel(OldModel)"),
+        (migrations.RemoveField("user", "old_field"), "RemoveField(user.old_field)"),
+        (migrations.RunSQL(sql="SELECT 1"), "RunSQL"),
+        (
+            migrations.AddIndex(
+                "user", models.Index(fields=["email"], name="user_email_idx")
+            ),
+            "AddIndex(user)",
         ),
-    ]
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
-
-        try:
-            # Create a mock migration that points to our temp file
-            mock_migration = MagicMock()
-            mock_mod = MagicMock()
-            mock_mod.__file__ = temp_path
-
-            with patch("importlib.import_module", return_value=mock_mod):
-                with patch(
-                    "django_safe_migrations.utils.get_migration_file_path",
-                    return_value=temp_path,
-                ):
-                    result = get_operation_line_number(mock_migration, 0)
-                    # Should find line 8 (migrations.CreateModel line)
-                    assert result is not None
-                    assert isinstance(result, int)
-        finally:
-            os.unlink(temp_path)
-
-
-class TestASTLineNumberDetection:
-    """Tests for AST-based line number detection."""
-
-    def test_ast_finds_first_operation(self):
-        """Test AST parser finds line number of first operation."""
-        migration_content = """from django.db import migrations, models
-
-class Migration:
-    dependencies = []
-
-    operations = [
-        migrations.CreateModel(
-            name="TestModel",
-            fields=[("id", models.AutoField(primary_key=True))],
+        (
+            migrations.RenameField("user", "username", "login"),
+            "RenameField(user.username)",
         ),
-    ]
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
+    ],
+    ids=lambda v: v if isinstance(v, str) else type(v).__name__,
+)
+def test_format_operation_name(operation, expected):
+    assert format_operation_name(operation) == expected
 
-        try:
-            result = _get_operation_line_number_ast(temp_path, 0)
-            assert result == 7  # Line with migrations.CreateModel
-        finally:
-            os.unlink(temp_path)
 
-    def test_ast_finds_second_operation(self):
-        """Test AST parser finds line number of second operation."""
-        migration_content = """from django.db import migrations, models
+def test_get_migration_file_path_for_real_migration():
+    path = get_migration_file_path(importlib.import_module(INITIAL).Migration)
+    assert path is not None
+    assert path.endswith("0001_initial.py")
+    assert os.path.exists(path)
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "builtins",  # importable, but has no __file__
+        "nonexistent.module.path",  # not importable
+    ],
+)
+def test_get_migration_file_path_none(module):
+    migration = MagicMock()
+    migration.__module__ = module
+    assert get_migration_file_path(migration) is None
+
+
+def test_get_operation_line_number_on_real_migration():
+    migration = importlib.import_module(INITIAL).Migration
+    assert get_operation_line_number(migration, 0) == 14
+    assert get_operation_line_number(migration, 1) == 30
+    assert get_operation_line_number(migration, 999) is None
+
+
+def test_get_operation_line_number_without_file():
+    migration = MagicMock()
+    migration.__module__ = "nonexistent.module"
+    assert get_operation_line_number(migration, 0) is None
+
+
+def test_get_operation_line_number_reads_the_resolved_file(tmp_path):
+    path = tmp_path / "0002_x.py"
+    path.write_text(TWO_OPERATIONS)
+    with patch(
+        "django_safe_migrations.utils.get_migration_file_path", return_value=str(path)
+    ):
+        assert get_operation_line_number(MagicMock(), 1) == 8
+
+
+TWO_OPERATIONS = """from django.db import migrations, models
 
 class Migration:
     dependencies = []
@@ -248,19 +105,8 @@ class Migration:
         ),
     ]
 """
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
 
-        try:
-            result = _get_operation_line_number_ast(temp_path, 1)
-            assert result == 8  # Line with migrations.AddField
-        finally:
-            os.unlink(temp_path)
-
-    def test_ast_handles_comments_in_operations(self):
-        """Test AST parser correctly handles comments inside operations list."""
-        migration_content = """from django.db import migrations, models
+WITH_COMMENTS = """from django.db import migrations, models
 
 class Migration:
     dependencies = []
@@ -279,24 +125,8 @@ class Migration:
         ),
     ]
 """
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
 
-        try:
-            # First operation should be on line 8 (after the comment)
-            result0 = _get_operation_line_number_ast(temp_path, 0)
-            assert result0 == 8
-
-            # Second operation should be on line 13 (after another comment)
-            result1 = _get_operation_line_number_ast(temp_path, 1)
-            assert result1 == 13
-        finally:
-            os.unlink(temp_path)
-
-    def test_ast_handles_multiline_strings(self):
-        """Test AST parser handles multi-line string literals."""
-        migration_content = '''from django.db import migrations
+MULTILINE_STRING = '''from django.db import migrations
 
 class Migration:
     dependencies = []
@@ -312,205 +142,116 @@ class Migration:
         migrations.RunPython(code=lambda apps, schema_editor: None),
     ]
 '''
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
 
-        try:
-            result0 = _get_operation_line_number_ast(temp_path, 0)
-            assert result0 == 7  # migrations.RunSQL line
-
-            result1 = _get_operation_line_number_ast(temp_path, 1)
-            assert result1 == 14  # migrations.RunPython line
-        finally:
-            os.unlink(temp_path)
-
-    def test_ast_returns_none_for_out_of_range_index(self):
-        """Test AST parser returns None for operation index out of range."""
-        migration_content = """from django.db import migrations
+ONE_OPERATION = """from django.db import migrations
 
 class Migration:
     operations = [
         migrations.CreateModel(name="Test", fields=[]),
     ]
 """
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
 
-        try:
-            result = _get_operation_line_number_ast(temp_path, 5)
-            assert result is None
-        finally:
-            os.unlink(temp_path)
-
-    def test_ast_returns_none_for_syntax_error(self):
-        """Test AST parser returns None for files with syntax errors."""
-        migration_content = """from django.db import migrations
+SYNTAX_ERROR = """from django.db import migrations
 
 class Migration:
     operations = [
         migrations.CreateModel(name="Test", fields=[]  # Missing closing paren
     ]
 """
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
 
-        try:
-            result = _get_operation_line_number_ast(temp_path, 0)
-            assert result is None
-        finally:
-            os.unlink(temp_path)
-
-    def test_ast_returns_none_for_missing_operations(self):
-        """Test AST parser returns None when operations list is missing."""
-        migration_content = """from django.db import migrations
+NO_OPERATIONS = """from django.db import migrations
 
 class Migration:
     dependencies = []
     # No operations defined
 """
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
-
-        try:
-            result = _get_operation_line_number_ast(temp_path, 0)
-            assert result is None
-        finally:
-            os.unlink(temp_path)
 
 
-class TestFallbackLineNumberDetection:
-    """Tests for fallback bracket-counting line number detection."""
-
-    def test_fallback_finds_operation(self):
-        """Test fallback method finds operation line numbers."""
-        migration_content = """from django.db import migrations, models
-
-class Migration:
-    operations = [
-        migrations.CreateModel(name="Test", fields=[]),
-    ]
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
-            f.write(migration_content)
-            temp_path = f.name
-
-        try:
-            result = _get_operation_line_number_fallback(temp_path, 0)
-            assert result == 5  # Line with migrations.CreateModel
-        finally:
-            os.unlink(temp_path)
-
-    def test_fallback_returns_none_for_missing_file(self):
-        """Test fallback returns None for non-existent file."""
-        result = _get_operation_line_number_fallback("/nonexistent/path.py", 0)
-        assert result is None
+@pytest.mark.parametrize(
+    "source,index,expected",
+    [
+        pytest.param(TWO_OPERATIONS, 0, 7, id="first"),
+        pytest.param(TWO_OPERATIONS, 1, 8, id="second"),
+        pytest.param(WITH_COMMENTS, 0, 8, id="comments_first"),
+        pytest.param(WITH_COMMENTS, 1, 13, id="comments_second"),
+        pytest.param(MULTILINE_STRING, 0, 7, id="multiline_string_first"),
+        pytest.param(MULTILINE_STRING, 1, 14, id="multiline_string_second"),
+        pytest.param(ONE_OPERATION, 5, None, id="index_out_of_range"),
+        pytest.param(SYNTAX_ERROR, 0, None, id="syntax_error"),
+        pytest.param(NO_OPERATIONS, 0, None, id="no_operations"),
+    ],
+)
+def test_operation_line_number_ast(tmp_path, source, index, expected):
+    path = tmp_path / "migration.py"
+    path.write_text(source)
+    assert _get_operation_line_number_ast(str(path), index) == expected
 
 
-class TestGetDbVendor:
-    """Tests for get_db_vendor function."""
-
-    def test_returns_vendor_from_connection(self):
-        """Test returns database vendor from Django connection."""
-        result = get_db_vendor()
-
-        # In test environment, should be sqlite
-        assert result in ("sqlite", "postgresql", "mysql", "mariadb", "unknown")
-
-    def test_returns_unknown_on_exception(self):
-        """Test returns 'unknown' when connection fails."""
-        with patch(
-            "django.db.connection",
-        ) as mock_conn:
-            # Make vendor property raise an exception
-            type(mock_conn).vendor = property(
-                lambda self: (_ for _ in ()).throw(Exception("Connection error"))
-            )
-            # The function should catch the exception and return 'unknown'
-            # Note: This is hard to test because the import happens at call time
-            # Just verify the function handles the case gracefully
-            result = get_db_vendor()
-            assert isinstance(result, str)
+def test_operation_line_number_fallback(tmp_path):
+    path = tmp_path / "migration.py"
+    path.write_text(ONE_OPERATION)
+    assert _get_operation_line_number_fallback(str(path), 0) == 5
+    assert _get_operation_line_number_fallback("/nonexistent/path.py", 0) is None
 
 
-# Skip get_unapplied_migrations tests as they require database access
-# and are covered by integration tests
+def test_get_db_vendor_reads_the_connection():
+    assert get_db_vendor() == connection.vendor
 
 
-class TestResolveFieldBeforeOperation:
-    """Tests for resolve_field_before_operation function (v0.5.0).
+def test_get_db_vendor_unknown_when_the_connection_fails():
+    class BrokenConnection:
+        @property
+        def vendor(self):
+            raise RuntimeError("no database")
 
-    This utility uses Django's MigrationLoader to resolve the field state
-    before an AlterField operation, enabling precise old-vs-new comparison.
-    """
+    with patch("django.db.connection", BrokenConnection()):
+        assert get_db_vendor() == "unknown"
 
-    def test_returns_none_for_nonexistent_migration(self):
-        """Test returns None when migration doesn't exist."""
-        result = resolve_field_before_operation(
-            app_label="nonexistent_app",
-            migration_name="0001_initial",
+
+@pytest.mark.parametrize(
+    "app_label,migration_name,model_name,field_name",
+    [
+        ("nonexistent_app", "0001_initial", "mymodel", "myfield"),
+        ("testapp", "0001_initial", "nonexistent_model", "myfield"),
+        ("testapp", "0001_initial", "testmodel", "nonexistent_field"),
+    ],
+    ids=["unknown_migration", "unknown_model", "unknown_field"],
+)
+def test_resolve_field_before_operation_none(
+    app_label, migration_name, model_name, field_name
+):
+    assert (
+        resolve_field_before_operation(
+            app_label=app_label,
+            migration_name=migration_name,
             operation_index=0,
-            model_name="mymodel",
-            field_name="myfield",
+            model_name=model_name,
+            field_name=field_name,
         )
-        assert result is None
+        is None
+    )
 
-    def test_returns_none_for_nonexistent_model(self):
-        """Test returns None when model doesn't exist in migration state."""
-        result = resolve_field_before_operation(
-            app_label="testapp",
-            migration_name="0001_initial",
-            operation_index=0,
-            model_name="nonexistent_model",
-            field_name="myfield",
-        )
-        assert result is None
 
-    def test_returns_none_for_nonexistent_field(self):
-        """Test returns None when field doesn't exist in model state."""
-        result = resolve_field_before_operation(
-            app_label="testapp",
-            migration_name="0001_initial",
-            operation_index=0,
-            model_name="testmodel",
-            field_name="nonexistent_field",
-        )
-        assert result is None
+def test_resolve_field_before_operation_finds_the_old_field():
+    """0001 creates User.username; 0005 is the first unreplaced later migration."""
+    field = resolve_field_before_operation(
+        app_label="testapp",
+        migration_name="0005_drop_column",
+        operation_index=0,
+        model_name="user",
+        field_name="username",
+    )
+    assert isinstance(field, models.CharField)
 
-    def test_resolves_field_from_testapp(self):
-        """Test resolving a known field from the test project.
 
-        Resolves 'username' before migration 0005, which was created
-        in 0001_initial. (We use 0005 instead of 0002 because 0002 is
-        replaced by a squashed migration in the test project.)
-        """
-        result = resolve_field_before_operation(
-            app_label="testapp",
-            migration_name="0005_drop_column",
-            operation_index=0,
-            model_name="user",
-            field_name="username",
-        )
-        assert result is not None
-        assert result.__class__.__name__ == "CharField"
-
-    def test_resolves_nullable_field_before_alter(self):
-        """Test resolving field state before AlterField (dict-fields fix).
-
-        Migration 0013 adds 'order' as IntegerField(null=True).
-        Resolving before 0014 should see null=True, proving that
-        Django's dict-based model_state.fields is handled correctly.
-        """
-        result = resolve_field_before_operation(
-            app_label="testapp",
-            migration_name="0014_alterfield_null_false",
-            operation_index=0,
-            model_name="user",
-            field_name="order",
-        )
-        assert result is not None
-        assert result.__class__.__name__ == "IntegerField"
-        assert getattr(result, "null", False) is True
+def test_resolve_field_before_operation_sees_null_true():
+    """0013 adds User.order with null=True; 0014 alters it to NOT NULL."""
+    field = resolve_field_before_operation(
+        app_label="testapp",
+        migration_name="0014_alterfield_null_false",
+        operation_index=0,
+        model_name="user",
+        field_name="order",
+    )
+    assert isinstance(field, models.IntegerField)
+    assert field.null is True

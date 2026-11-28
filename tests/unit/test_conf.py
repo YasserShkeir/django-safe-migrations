@@ -1,13 +1,20 @@
-"""Tests for configuration module."""
+"""Tests for the configuration module."""
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
+import pytest
+from django.test import override_settings
+
+from django_safe_migrations import conf
 from django_safe_migrations.conf import (
+    RULE_CATEGORIES,
     get_app_config,
     get_app_rules_config,
     get_config,
+    get_database_vendor,
     get_disabled_categories,
     get_disabled_rules,
     get_enabled_categories,
@@ -18,6 +25,7 @@ from django_safe_migrations.conf import (
     get_rule_severity_for_app,
     get_rules_from_categories,
     get_severity_overrides,
+    get_warnings_as_errors,
     is_rule_disabled,
     is_rule_disabled_by_category,
     is_rule_enabled,
@@ -28,983 +36,341 @@ from django_safe_migrations.conf import (
 from django_safe_migrations.rules.base import Severity
 
 
-class TestGetConfig:
-    """Tests for get_config function."""
-
-    def test_returns_defaults_when_no_settings(self):
-        """Test returns default values when SAFE_MIGRATIONS is not set."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = None
-            delattr(mock_settings, "SAFE_MIGRATIONS")
-
-            config = get_config()
-
-            assert config["DISABLED_RULES"] == []
-            assert config["RULE_SEVERITY"] == {}
-            assert "admin" in config["EXCLUDED_APPS"]
-            assert config["FAIL_ON_WARNING"] is False
-
-    def test_merges_user_settings_with_defaults(self):
-        """Test merges user settings with defaults."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM006"],
-                "FAIL_ON_WARNING": True,
-            }
-
-            config = get_config()
-
-            assert config["DISABLED_RULES"] == ["SM006"]
-            assert config["FAIL_ON_WARNING"] is True
-            # Default values still present
-            assert config["RULE_SEVERITY"] == {}
-
-
-class TestGetDisabledRules:
-    """Tests for get_disabled_rules function."""
-
-    def test_returns_empty_list_by_default(self):
-        """Test returns empty list when no rules disabled."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_disabled_rules()
-
-            assert result == []
-
-    def test_returns_disabled_rules_from_settings(self):
-        """Test returns disabled rules from settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM006", "SM008"],
-            }
-
-            result = get_disabled_rules()
-
-            assert result == ["SM006", "SM008"]
-
-
-class TestIsRuleDisabled:
-    """Tests for is_rule_disabled function."""
-
-    def test_returns_false_for_enabled_rule(self):
-        """Test returns False for rule not in disabled list."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM006"],
-            }
-
-            assert is_rule_disabled("SM001") is False
-
-    def test_returns_true_for_disabled_rule(self):
-        """Test returns True for rule in disabled list."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM006", "SM008"],
-            }
-
-            assert is_rule_disabled("SM006") is True
-            assert is_rule_disabled("SM008") is True
-
-
-class TestGetSeverityOverrides:
-    """Tests for get_severity_overrides function."""
-
-    def test_returns_empty_dict_by_default(self):
-        """Test returns empty dict when no overrides set."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_severity_overrides()
-
-            assert result == {}
-
-    def test_converts_string_severity_to_enum(self):
-        """Test converts string severity names to Severity enum."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {
-                    "SM002": "info",
-                    "SM006": "WARNING",
-                },
-            }
-
-            result = get_severity_overrides()
-
-            assert result["SM002"] == Severity.INFO
-            assert result["SM006"] == Severity.WARNING
-
-    def test_handles_uppercase_severity_names(self):
-        """Test handles uppercase severity names."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {
-                    "SM001": "ERROR",
-                },
-            }
-
-            result = get_severity_overrides()
-
-            assert result["SM001"] == Severity.ERROR
-
-    def test_ignores_unknown_severity_string(self):
-        """An unknown severity string is ignored; the rule keeps its default."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {"RULE_SEVERITY": {"SM001": "low"}}
-
-            assert get_severity_overrides() == {}
-            assert get_rule_severity("SM001", Severity.ERROR) == Severity.ERROR
-
-    def test_preserves_severity_enum_values(self):
-        """Test preserves Severity enum values passed directly."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {
-                    "SM001": Severity.INFO,
-                },
-            }
-
-            result = get_severity_overrides()
-
-            assert result["SM001"] == Severity.INFO
-
-
-class TestGetRuleSeverity:
-    """Tests for get_rule_severity function."""
-
-    def test_returns_default_when_no_override(self):
-        """Test returns default severity when no override set."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_rule_severity("SM001", Severity.ERROR)
-
-            assert result == Severity.ERROR
-
-    def test_returns_override_when_set(self):
-        """Test returns override severity when set."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {
-                    "SM002": "info",
-                },
-            }
-
-            result = get_rule_severity("SM002", Severity.WARNING)
-
-            assert result == Severity.INFO
-
-
-class TestGetExcludedApps:
-    """Tests for get_excluded_apps function."""
-
-    def test_returns_defaults_when_not_set(self):
-        """Test returns default excluded apps."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_excluded_apps()
-
-            assert "admin" in result
-            assert "auth" in result
-            assert "contenttypes" in result
-
-    def test_returns_custom_excluded_apps(self):
-        """Test returns custom excluded apps from settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "EXCLUDED_APPS": ["myapp", "otherapp"],
-            }
-
-            result = get_excluded_apps()
-
-            assert result == ["myapp", "otherapp"]
-
-
-class TestGetFailOnWarning:
-    """Tests for get_fail_on_warning function."""
-
-    def test_returns_false_by_default(self):
-        """Test returns False by default."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_fail_on_warning()
-
-            assert result is False
-
-    def test_returns_true_when_set(self):
-        """Test returns True when configured."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "FAIL_ON_WARNING": True,
-            }
-
-            result = get_fail_on_warning()
-
-            assert result is True
-
-
-class TestGetDisabledCategories:
-    """Tests for get_disabled_categories function."""
-
-    def test_returns_empty_list_by_default(self):
-        """Test returns empty list when no categories disabled."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_disabled_categories()
-
-            assert result == []
-
-    def test_returns_disabled_categories_from_settings(self):
-        """Test returns disabled categories from settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_CATEGORIES": ["reversibility", "informational"],
-            }
-
-            result = get_disabled_categories()
-
-            assert result == ["reversibility", "informational"]
-
-
-class TestGetEnabledCategories:
-    """Tests for get_enabled_categories function."""
-
-    def test_returns_empty_list_by_default(self):
-        """Test returns empty list (all enabled) by default."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_enabled_categories()
-
-            assert result == []
-
-    def test_returns_enabled_categories_from_settings(self):
-        """Test returns enabled categories from settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "ENABLED_CATEGORIES": ["high-risk", "destructive"],
-            }
-
-            result = get_enabled_categories()
-
-            assert result == ["high-risk", "destructive"]
-
-
-class TestGetRulesFromCategories:
-    """Tests for get_rules_from_categories function."""
-
-    def test_returns_empty_set_for_empty_list(self):
-        """Test returns empty set for empty categories list."""
-        result = get_rules_from_categories([])
-
-        assert result == set()
-
-    def test_returns_rules_from_single_category(self):
-        """Test returns rules from single category."""
-        result = get_rules_from_categories(["indexes"])
-
-        assert isinstance(result, set)
-        assert "SM010" in result
-        assert "SM011" in result
-
-    def test_returns_union_of_multiple_categories(self):
-        """Test returns union of rules from multiple categories."""
-        result = get_rules_from_categories(["indexes", "destructive"])
-
-        # Should contain index rules
-        assert "SM010" in result
-        assert "SM011" in result
-        # Should also contain destructive rules
-        assert "SM002" in result
-        assert "SM003" in result
-
-    def test_deduplicates_rules(self):
-        """Test that rules appearing in multiple categories are deduplicated."""
-        # Get rules from overlapping categories
-        result = get_rules_from_categories(["postgresql", "indexes"])
-
-        # SM010 appears in both - should only appear once
-        rule_list = list(result)
-        assert rule_list.count("SM010") == 1
-
-
-class TestIsRuleDisabledByCategory:
-    """Tests for is_rule_disabled_by_category function."""
-
-    def test_returns_false_when_no_category_config(self):
-        """Test returns False when no category configuration."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = is_rule_disabled_by_category("SM001")
-
-            assert result is False
-
-    def test_returns_true_for_rule_in_disabled_category(self):
-        """Test returns True for rule in disabled category."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_CATEGORIES": ["indexes"],
-            }
-
-            # SM010 is in indexes category
-            result = is_rule_disabled_by_category("SM010")
-
-            assert result is True
-
-    def test_returns_false_for_rule_not_in_disabled_category(self):
-        """Test returns False for rule not in disabled category."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_CATEGORIES": ["indexes"],
-            }
-
-            # SM001 is not in indexes category
-            result = is_rule_disabled_by_category("SM001")
-
-            assert result is False
-
-    def test_whitelist_mode_disables_rules_not_in_enabled_categories(self):
-        """Test whitelist mode disables rules not in enabled categories."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "ENABLED_CATEGORIES": ["indexes"],
-            }
-
-            # SM001 is not in indexes category
-            result = is_rule_disabled_by_category("SM001")
-
-            assert result is True
-
-    def test_whitelist_mode_enables_rules_in_enabled_categories(self):
-        """Test whitelist mode enables rules in enabled categories."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "ENABLED_CATEGORIES": ["indexes"],
-            }
-
-            # SM010 is in indexes category
-            result = is_rule_disabled_by_category("SM010")
-
-            assert result is False
-
-
-class TestIsRuleEnabled:
-    """Tests for is_rule_enabled function."""
-
-    def test_returns_true_for_enabled_rule(self):
-        """Test returns True for rule that is enabled."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = is_rule_enabled("SM001")
-
-            assert result is True
-
-    def test_returns_false_for_individually_disabled_rule(self):
-        """Test returns False for rule in DISABLED_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001"],
-            }
-
-            result = is_rule_enabled("SM001")
-
-            assert result is False
-
-    def test_returns_false_for_rule_disabled_by_category(self):
-        """Test returns False for rule disabled by category."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_CATEGORIES": ["indexes"],
-            }
-
-            # SM010 is in indexes category
-            result = is_rule_enabled("SM010")
-
-            assert result is False
-
-    def test_individual_disable_takes_precedence(self):
-        """Test individual disable overrides category enable."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM010"],
-                "ENABLED_CATEGORIES": ["indexes"],  # SM010 is in this
-            }
-
-            # Even though indexes is enabled, SM010 is individually disabled
-            result = is_rule_enabled("SM010")
-
-            assert result is False
-
-
-# -----------------------------------------------------------------------------
-# Per-App Configuration Tests
-# -----------------------------------------------------------------------------
-
-
-class TestGetAppRulesConfig:
-    """Tests for get_app_rules_config function."""
-
-    def test_returns_empty_dict_by_default(self):
-        """Test returns empty dict when no APP_RULES configured."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_app_rules_config()
-
-            assert result == {}
-
-    def test_returns_app_rules_from_settings(self):
-        """Test returns APP_RULES from settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {"DISABLED_RULES": ["SM001"]},
-                    "otherapp": {"ENABLED_CATEGORIES": ["indexes"]},
-                }
-            }
-
-            result = get_app_rules_config()
-
-            assert "myapp" in result
-            assert "otherapp" in result
-            assert result["myapp"]["DISABLED_RULES"] == ["SM001"]
-
-
-class TestGetAppConfig:
-    """Tests for get_app_config function."""
-
-    def test_returns_empty_dict_for_unconfigured_app(self):
-        """Test returns empty dict for app not in APP_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {"DISABLED_RULES": ["SM001"]},
-                }
-            }
-
-            result = get_app_config("unconfigured_app")
-
-            assert result == {}
-
-    def test_returns_config_for_configured_app(self):
-        """Test returns config for app in APP_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {
-                        "DISABLED_RULES": ["SM001", "SM002"],
-                        "RULE_SEVERITY": {"SM003": "INFO"},
-                    },
-                }
-            }
-
-            result = get_app_config("myapp")
-
-            assert result["DISABLED_RULES"] == ["SM001", "SM002"]
-            assert result["RULE_SEVERITY"] == {"SM003": "INFO"}
-
-
-class TestIsRuleEnabledForApp:
-    """Tests for is_rule_enabled_for_app function."""
-
-    def test_returns_global_result_when_no_app(self):
-        """Test falls back to global config when app_label is None."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001"],
-            }
-
-            result = is_rule_enabled_for_app("SM001", None)
-
-            assert result is False
-
-    def test_returns_global_result_for_unconfigured_app(self):
-        """Test falls back to global config for unconfigured app."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001"],
-                "APP_RULES": {},
-            }
-
-            result = is_rule_enabled_for_app("SM001", "unconfigured_app")
-
-            assert result is False
-
-    def test_app_disabled_rules_take_precedence(self):
-        """Test app-specific DISABLED_RULES disables rule."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "legacy_app": {"DISABLED_RULES": ["SM001", "SM002"]},
-                }
-            }
-
-            # SM001 disabled for legacy_app
-            assert is_rule_enabled_for_app("SM001", "legacy_app") is False
-            # SM003 not disabled for legacy_app
-            assert is_rule_enabled_for_app("SM003", "legacy_app") is True
-
-    def test_app_enabled_categories_whitelist(self):
-        """Test app-specific ENABLED_CATEGORIES creates whitelist."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "strict_app": {"ENABLED_CATEGORIES": ["indexes"]},
-                }
-            }
-
-            # SM010 is in indexes category - should be enabled
-            assert is_rule_enabled_for_app("SM010", "strict_app") is True
-            # SM001 is not in indexes category - should be disabled
-            assert is_rule_enabled_for_app("SM001", "strict_app") is False
-
-    def test_app_disabled_categories(self):
-        """Test app-specific DISABLED_CATEGORIES disables rules."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "relaxed_app": {"DISABLED_CATEGORIES": ["indexes"]},
-                }
-            }
-
-            # SM010 is in indexes category - should be disabled
-            assert is_rule_enabled_for_app("SM010", "relaxed_app") is False
-            # SM001 is not in indexes category - should be enabled
-            assert is_rule_enabled_for_app("SM001", "relaxed_app") is True
-
-    def test_global_disabled_still_applies(self):
-        """Test global DISABLED_RULES still applies even with app config."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM005"],  # Globally disabled
-                "APP_RULES": {
-                    "myapp": {"DISABLED_RULES": ["SM001"]},  # App-specific disable
-                },
-            }
-
-            # SM005 is globally disabled
-            assert is_rule_enabled_for_app("SM005", "myapp") is False
-            # SM001 is app-specifically disabled
-            assert is_rule_enabled_for_app("SM001", "myapp") is False
-            # SM002 is not disabled
-            assert is_rule_enabled_for_app("SM002", "myapp") is True
-
-
-class TestGetRuleSeverityForApp:
-    """Tests for get_rule_severity_for_app function."""
-
-    def test_returns_default_when_no_override(self):
-        """Test returns default severity when no override."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_rule_severity_for_app("SM001", Severity.ERROR, "myapp")
-
-            assert result == Severity.ERROR
-
-    def test_returns_global_override(self):
-        """Test returns global severity override."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {"SM001": "INFO"},
-            }
-
-            result = get_rule_severity_for_app("SM001", Severity.ERROR, "myapp")
-
-            assert result == Severity.INFO
-
-    def test_app_override_takes_precedence(self):
-        """Test app-specific severity takes precedence over global."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {"SM001": "WARNING"},  # Global override
-                "APP_RULES": {
-                    "legacy_app": {
-                        "RULE_SEVERITY": {"SM001": "INFO"},  # App override
-                    }
-                },
-            }
-
-            # App override should take precedence
-            result = get_rule_severity_for_app("SM001", Severity.ERROR, "legacy_app")
-            assert result == Severity.INFO
-
-            # Other apps use global
-            result = get_rule_severity_for_app("SM001", Severity.ERROR, "other_app")
-            assert result == Severity.WARNING
-
-    def test_handles_uppercase_severity_in_app_config(self):
-        """Test handles uppercase severity strings in app config."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {"RULE_SEVERITY": {"SM001": "WARNING"}},
-                }
-            }
-
-            result = get_rule_severity_for_app("SM001", Severity.ERROR, "myapp")
-
-            assert result == Severity.WARNING
-
-    def test_returns_global_when_no_app(self):
-        """Test returns global severity when app_label is None."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {"SM001": "INFO"},
-            }
-
-            result = get_rule_severity_for_app("SM001", Severity.ERROR, None)
-
-            assert result == Severity.INFO
-
-
-# -----------------------------------------------------------------------------
-# Configuration Validation Tests (v0.4.0)
-# -----------------------------------------------------------------------------
-
-
-class TestValidateConfig:
-    """Tests for validate_config function."""
-
-    def test_returns_empty_for_valid_config(self):
-        """Test returns empty list for valid configuration."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001", "SM002"],
-                "DISABLED_CATEGORIES": ["indexes"],
-            }
-
-            warnings = validate_config()
-
-            assert warnings == []
-
-    def test_warns_on_invalid_rule_id(self):
-        """Test warns on invalid rule ID in DISABLED_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM999"],  # Invalid rule
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "SM999" in warnings[0]
-            assert "DISABLED_RULES" in warnings[0]
-
-    def test_suggests_correction_for_typo(self):
-        """Test suggests correction for typo in rule ID."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM00"],  # Typo for SM001
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "Did you mean" in warnings[0]
-
-    def test_warns_on_invalid_category(self):
-        """Test warns on invalid category in DISABLED_CATEGORIES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_CATEGORIES": ["nonexistent_category"],
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "nonexistent_category" in warnings[0]
-            assert "DISABLED_CATEGORIES" in warnings[0]
-
-    def test_warns_on_invalid_enabled_category(self):
-        """Test warns on invalid category in ENABLED_CATEGORIES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "ENABLED_CATEGORIES": ["bad_category"],
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "bad_category" in warnings[0]
-            assert "ENABLED_CATEGORIES" in warnings[0]
-
-    def test_warns_on_invalid_rule_severity(self):
-        """Test warns on invalid rule ID in RULE_SEVERITY."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {"SM999": "INFO"},
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "SM999" in warnings[0]
-            assert "RULE_SEVERITY" in warnings[0]
-
-    def test_validates_app_rules(self):
-        """Test validates APP_RULES configuration."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {
-                        "DISABLED_RULES": ["SM999"],  # Invalid
-                    },
-                },
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "SM999" in warnings[0]
-            assert "myapp" in warnings[0]
-
-    def test_validates_app_rules_categories(self):
-        """Test validates categories in APP_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {
-                        "DISABLED_CATEGORIES": ["bad_category"],
-                    },
-                },
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "bad_category" in warnings[0]
-            assert "myapp" in warnings[0]
-
-    def test_warns_on_non_dict_app_config(self):
-        """Test warns when APP_RULES value is not a dict."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": ["SM001"],  # Should be dict, not list
-                },
-            }
-
-            warnings = validate_config()
-
-            assert len(warnings) == 1
-            assert "myapp" in warnings[0]
-            assert "dictionary" in warnings[0].lower()
-
-
-class TestLogConfigWarnings:
-    """Tests for log_config_warnings function."""
-
-    def test_logs_warnings(self):
-        """Test that warnings are logged."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM999"],
-            }
-
-            with patch("django_safe_migrations.conf.logger") as mock_logger:
-                log_config_warnings()
-
-                # Should have logged a warning
-                mock_logger.warning.assert_called()
-
-
-class TestGetExtraRules:
-    """Tests for get_extra_rules function."""
-
-    def test_returns_empty_by_default(self):
-        """Test returns empty list when no EXTRA_RULES configured."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_extra_rules()
-
-            assert result == []
-
-    def test_returns_extra_rules_from_settings(self):
-        """Test returns EXTRA_RULES from settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "EXTRA_RULES": [
-                    "myproject.rules.CustomRule",
-                    "another.module.MyRule",
-                ],
-            }
-
-            result = get_extra_rules()
-
-            assert result == [
-                "myproject.rules.CustomRule",
-                "another.module.MyRule",
-            ]
-
-
-# -----------------------------------------------------------------------------
-# Configuration Edge Cases Tests
-# -----------------------------------------------------------------------------
-
-
-class TestConfigurationEdgeCases:
-    """Tests for edge cases in configuration handling."""
-
-    def test_case_sensitive_rule_ids(self):
-        """Test that rule IDs are case-sensitive."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["sm001"],  # Lowercase
-            }
-
-            # Lowercase should not disable uppercase SM001
-            result = is_rule_disabled("SM001")
-            assert result is False
-
-    def test_empty_string_in_disabled_rules(self):
-        """Test handling of empty string in DISABLED_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001", "", "SM002"],
-            }
-
-            warnings = validate_config()
-            # Empty string should generate warning
-            assert (
-                any("" in w or "empty" in w.lower() for w in warnings)
-                or len(warnings) > 0
-            )
-
-    def test_empty_app_rules_config(self):
-        """Test handling of empty dict in APP_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {},  # Empty config
-                },
-            }
-
-            config = get_app_config("myapp")
-            assert config == {}
-
-            # Rules should still work with empty app config
-            assert is_rule_enabled_for_app("SM001", "myapp") is True
-
-    def test_mixed_case_severity_strings(self):
-        """Test handling of mixed case severity strings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {
-                    "SM001": "Info",
-                    "SM002": "WARNING",
-                    "SM003": "error",
-                },
-            }
-
-            overrides = get_severity_overrides()
-            assert overrides.get("SM001") == Severity.INFO
-            assert overrides.get("SM002") == Severity.WARNING
-            assert overrides.get("SM003") == Severity.ERROR
-
-    def test_validation_with_all_valid_settings(self):
-        """Test validation passes with all valid settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001", "SM002"],
-                "DISABLED_CATEGORIES": ["indexes", "postgresql"],
-                "ENABLED_CATEGORIES": [],
-                "RULE_SEVERITY": {
-                    "SM003": "INFO",
-                    "SM004": "WARNING",
-                },
-                "APP_RULES": {
-                    "myapp": {
-                        "DISABLED_RULES": ["SM005"],
-                        "RULE_SEVERITY": {"SM006": "INFO"},
-                    }
-                },
-                "EXCLUDED_APPS": ["admin", "auth"],
-                "FAIL_ON_WARNING": True,
-                "EXTRA_RULES": [],
-            }
-
-            warnings = validate_config()
-            assert warnings == []
-
-    def test_validation_catches_multiple_errors(self):
-        """Test validation catches multiple configuration errors."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM999", "SM888"],  # Two invalid rules
-                "DISABLED_CATEGORIES": ["bad1", "bad2"],  # Two invalid categories
-            }
-
-            warnings = validate_config()
-            # Should have at least 4 warnings
-            assert len(warnings) >= 4
-
-
-class TestV070Config:
-    """Tests for v0.7.0 config: pyproject, DATABASE_VENDOR, WARNINGS_AS_ERRORS."""
-
-    def test_read_pyproject_section(self, tmp_path):
-        """A [tool.django_safe_migrations] section is parsed and upper-cased."""
-        from django_safe_migrations.conf import _read_pyproject_section
-
-        f = tmp_path / "pyproject.toml"
-        f.write_text(
-            "[tool.django_safe_migrations]\n"
-            'disabled_rules = ["SM006"]\n'
-            'database_vendor = "postgresql"\n'
-        )
-        cfg = _read_pyproject_section(str(f))
-        assert cfg == {
-            "DISABLED_RULES": ["SM006"],
-            "DATABASE_VENDOR": "postgresql",
+def test_get_config_defaults_when_setting_missing():
+    with patch("django_safe_migrations.conf.settings") as mock_settings:
+        del mock_settings.SAFE_MIGRATIONS
+
+        config = get_config()
+
+    assert config["DISABLED_RULES"] == []
+    assert config["RULE_SEVERITY"] == {}
+    assert "admin" in config["EXCLUDED_APPS"]
+    assert config["FAIL_ON_WARNING"] is False
+
+
+@override_settings(
+    SAFE_MIGRATIONS={"DISABLED_RULES": ["SM006"], "FAIL_ON_WARNING": True}
+)
+def test_get_config_merges_user_settings_with_defaults():
+    config = get_config()
+    assert config["DISABLED_RULES"] == ["SM006"]
+    assert config["FAIL_ON_WARNING"] is True
+    assert config["RULE_SEVERITY"] == {}
+
+
+DJANGO_APPS = object()  # EXCLUDED_APPS defaults to Django's own apps
+
+# (getter, setting key, a configured value, the default when unset)
+GETTERS = [
+    (get_disabled_rules, "DISABLED_RULES", ["SM006", "SM008"], []),
+    (get_excluded_apps, "EXCLUDED_APPS", ["myapp", "otherapp"], DJANGO_APPS),
+    (get_fail_on_warning, "FAIL_ON_WARNING", True, False),
+    (get_disabled_categories, "DISABLED_CATEGORIES", ["reversibility"], []),
+    (get_enabled_categories, "ENABLED_CATEGORIES", ["high-risk", "destructive"], []),
+    (get_app_rules_config, "APP_RULES", {"myapp": {"DISABLED_RULES": ["SM1"]}}, {}),
+    (get_extra_rules, "EXTRA_RULES", ["myproject.rules.CustomRule"], []),
+    (get_database_vendor, "DATABASE_VENDOR", "mysql", None),
+    (get_warnings_as_errors, "WARNINGS_AS_ERRORS", ["SM002"], []),
+]
+
+
+@pytest.mark.parametrize(
+    "getter,key,value,default", GETTERS, ids=[g[0].__name__ for g in GETTERS]
+)
+def test_getter(getter, key, value, default):
+    with override_settings(SAFE_MIGRATIONS={key: value}):
+        assert getter() == value
+    with override_settings(SAFE_MIGRATIONS={}):
+        if default is DJANGO_APPS:
+            assert {"admin", "auth", "contenttypes"} <= set(getter())
+        else:
+            assert getter() == default
+
+
+@override_settings(
+    SAFE_MIGRATIONS={
+        "APP_RULES": {
+            "myapp": {"DISABLED_RULES": ["SM001"], "RULE_SEVERITY": {"SM003": "INFO"}},
+            "empty": {},
         }
+    }
+)
+def test_get_app_config():
+    assert get_app_config("myapp") == {
+        "DISABLED_RULES": ["SM001"],
+        "RULE_SEVERITY": {"SM003": "INFO"},
+    }
+    assert get_app_config("empty") == {}
+    assert get_app_config("unconfigured_app") == {}
 
-    def test_read_pyproject_missing(self):
-        """A missing pyproject file yields an empty config."""
-        from django_safe_migrations.conf import _read_pyproject_section
 
-        assert _read_pyproject_section("/no/such/pyproject.toml") == {}
+@pytest.mark.parametrize(
+    "config,rule_id,disabled",
+    [
+        ({"DISABLED_RULES": ["SM006"]}, "SM001", False),
+        ({"DISABLED_RULES": ["SM006", "SM008"]}, "SM006", True),
+        ({"DISABLED_RULES": ["SM006", "SM008"]}, "SM008", True),
+        # Rule IDs are case-sensitive.
+        ({"DISABLED_RULES": ["sm001"]}, "SM001", False),
+    ],
+)
+def test_is_rule_disabled(config, rule_id, disabled):
+    with override_settings(SAFE_MIGRATIONS=config):
+        assert is_rule_disabled(rule_id) is disabled
 
-    def test_settings_win_over_pyproject(self, monkeypatch):
-        """Django settings take precedence over pyproject values."""
-        from django.test import override_settings
 
-        from django_safe_migrations import conf
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ({}, {}),
+        (
+            {"SM002": "info", "SM006": "WARNING", "SM003": "Error"},
+            {
+                "SM002": Severity.INFO,
+                "SM006": Severity.WARNING,
+                "SM003": Severity.ERROR,
+            },
+        ),
+        ({"SM001": Severity.INFO}, {"SM001": Severity.INFO}),
+        # An unknown string is ignored, so the rule keeps its default.
+        ({"SM001": "low"}, {}),
+    ],
+)
+def test_get_severity_overrides(raw, expected):
+    with override_settings(SAFE_MIGRATIONS={"RULE_SEVERITY": raw}):
+        assert get_severity_overrides() == expected
 
-        monkeypatch.setattr(
-            conf,
-            "load_pyproject_config",
-            lambda: {"DISABLED_RULES": ["SM006"], "DATABASE_VENDOR": "mysql"},
-        )
-        with override_settings(SAFE_MIGRATIONS={"DATABASE_VENDOR": "postgresql"}):
-            cfg = conf.get_config()
-            assert cfg["DATABASE_VENDOR"] == "postgresql"  # settings win
-            assert cfg["DISABLED_RULES"] == ["SM006"]  # pyproject-only key kept
 
-    def test_get_database_vendor(self):
-        """get_database_vendor reads DATABASE_VENDOR, None when unset."""
-        from django.test import override_settings
+@pytest.mark.parametrize(
+    "raw,rule_id,default,expected",
+    [
+        ({}, "SM001", Severity.ERROR, Severity.ERROR),
+        ({"SM002": "info"}, "SM002", Severity.WARNING, Severity.INFO),
+        ({"SM001": "low"}, "SM001", Severity.ERROR, Severity.ERROR),
+    ],
+)
+def test_get_rule_severity(raw, rule_id, default, expected):
+    with override_settings(SAFE_MIGRATIONS={"RULE_SEVERITY": raw}):
+        assert get_rule_severity(rule_id, default) == expected
 
-        from django_safe_migrations.conf import get_database_vendor
 
-        with override_settings(SAFE_MIGRATIONS={"DATABASE_VENDOR": "mysql"}):
-            assert get_database_vendor() == "mysql"
-        with override_settings(SAFE_MIGRATIONS={}):
-            assert get_database_vendor() is None
+@pytest.mark.parametrize(
+    "categories",
+    [[], ["indexes"], ["indexes", "destructive"], ["postgresql", "indexes"]],
+)
+def test_get_rules_from_categories_is_the_union(categories):
+    expected = {rule for c in categories for rule in RULE_CATEGORIES[c]}
+    assert get_rules_from_categories(categories) == expected
 
-    def test_get_warnings_as_errors(self):
-        """get_warnings_as_errors reads the WARNINGS_AS_ERRORS list."""
-        from django.test import override_settings
 
-        from django_safe_migrations.conf import get_warnings_as_errors
+# (SAFE_MIGRATIONS, app label or None, rule, enabled?). SM010 is in
+# "indexes"; SM001 is not.
+WHITELIST = {"ENABLED_CATEGORIES": ["indexes"]}
+NO_INDEXES = {"DISABLED_CATEGORIES": ["indexes"]}
+LEGACY = {"APP_RULES": {"legacy": {"DISABLED_RULES": ["SM001", "SM002"]}}}
+STRICT = {"APP_RULES": {"strict": WHITELIST}}
+RELAXED = {"APP_RULES": {"relaxed": NO_INDEXES}}
+BOTH = {
+    "DISABLED_RULES": ["SM005"],
+    "APP_RULES": {"myapp": {"DISABLED_RULES": ["SM001"]}},
+}
+ENABLEMENT = [
+    ({}, None, "SM001", True),
+    ({"DISABLED_RULES": ["SM001"]}, None, "SM001", False),
+    (NO_INDEXES, None, "SM010", False),
+    (NO_INDEXES, None, "SM001", True),
+    (WHITELIST, None, "SM001", False),
+    (WHITELIST, None, "SM010", True),
+    # An individual disable beats an enabled category.
+    ({"DISABLED_RULES": ["SM010"], **WHITELIST}, None, "SM010", False),
+    # Unconfigured or empty app config: the global settings apply.
+    ({"DISABLED_RULES": ["SM001"], "APP_RULES": {}}, "other", "SM001", False),
+    ({"APP_RULES": {"myapp": {}}}, "myapp", "SM001", True),
+    (LEGACY, "legacy", "SM001", False),
+    (LEGACY, "legacy", "SM003", True),
+    (STRICT, "strict", "SM010", True),
+    (STRICT, "strict", "SM001", False),
+    (RELAXED, "relaxed", "SM010", False),
+    (RELAXED, "relaxed", "SM001", True),
+    # Global disables still apply next to the app's own.
+    (BOTH, "myapp", "SM005", False),
+    (BOTH, "myapp", "SM001", False),
+    (BOTH, "myapp", "SM002", True),
+]
 
-        with override_settings(SAFE_MIGRATIONS={"WARNINGS_AS_ERRORS": ["SM002"]}):
-            assert get_warnings_as_errors() == ["SM002"]
-        with override_settings(SAFE_MIGRATIONS={}):
-            assert get_warnings_as_errors() == []
+
+@pytest.mark.parametrize("config,app_label,rule_id,enabled", ENABLEMENT)
+def test_rule_enablement(config, app_label, rule_id, enabled):
+    with override_settings(SAFE_MIGRATIONS=config):
+        assert is_rule_enabled_for_app(rule_id, app_label) is enabled
+        if app_label is None:
+            assert is_rule_enabled(rule_id) is enabled
+
+
+@pytest.mark.parametrize(
+    "config,rule_id,disabled",
+    [
+        ({}, "SM001", False),
+        ({"DISABLED_CATEGORIES": ["indexes"]}, "SM010", True),
+        ({"DISABLED_CATEGORIES": ["indexes"]}, "SM001", False),
+        ({"ENABLED_CATEGORIES": ["indexes"]}, "SM001", True),
+        ({"ENABLED_CATEGORIES": ["indexes"]}, "SM010", False),
+    ],
+)
+def test_is_rule_disabled_by_category(config, rule_id, disabled):
+    with override_settings(SAFE_MIGRATIONS=config):
+        assert is_rule_disabled_by_category(rule_id) is disabled
+
+
+@pytest.mark.parametrize(
+    "config,app_label,expected",
+    [
+        ({}, "myapp", Severity.ERROR),
+        ({"RULE_SEVERITY": {"SM001": "INFO"}}, "myapp", Severity.INFO),
+        ({"RULE_SEVERITY": {"SM001": "INFO"}}, None, Severity.INFO),
+        (
+            {"APP_RULES": {"myapp": {"RULE_SEVERITY": {"SM001": "WARNING"}}}},
+            "myapp",
+            Severity.WARNING,
+        ),
+        # The app override beats the global one; other apps keep the global.
+        (
+            {
+                "RULE_SEVERITY": {"SM001": "WARNING"},
+                "APP_RULES": {"legacy": {"RULE_SEVERITY": {"SM001": "INFO"}}},
+            },
+            "legacy",
+            Severity.INFO,
+        ),
+        (
+            {
+                "RULE_SEVERITY": {"SM001": "WARNING"},
+                "APP_RULES": {"legacy": {"RULE_SEVERITY": {"SM001": "INFO"}}},
+            },
+            "other",
+            Severity.WARNING,
+        ),
+    ],
+)
+def test_get_rule_severity_for_app(config, app_label, expected):
+    with override_settings(SAFE_MIGRATIONS=config):
+        assert get_rule_severity_for_app("SM001", Severity.ERROR, app_label) == expected
+
+
+# (SAFE_MIGRATIONS, one tuple of required substrings per expected warning)
+VALIDATION = [
+    pytest.param(
+        {"DISABLED_RULES": ["SM001", "SM002"], "DISABLED_CATEGORIES": ["indexes"]},
+        [],
+        id="valid",
+    ),
+    pytest.param(
+        {
+            "DISABLED_RULES": ["SM001", "SM002"],
+            "DISABLED_CATEGORIES": ["indexes", "postgresql"],
+            "ENABLED_CATEGORIES": [],
+            "RULE_SEVERITY": {"SM003": "INFO", "SM004": "WARNING"},
+            "APP_RULES": {
+                "myapp": {
+                    "DISABLED_RULES": ["SM005"],
+                    "RULE_SEVERITY": {"SM006": "INFO"},
+                }
+            },
+            "EXCLUDED_APPS": ["admin", "auth"],
+            "FAIL_ON_WARNING": True,
+            "EXTRA_RULES": [],
+        },
+        [],
+        id="valid_every_key",
+    ),
+    pytest.param(
+        {"DISABLED_RULES": ["SM999"]}, [("SM999", "DISABLED_RULES")], id="unknown_rule"
+    ),
+    pytest.param({"DISABLED_RULES": ["SM00"]}, [("Did you mean",)], id="typo"),
+    pytest.param(
+        {"DISABLED_CATEGORIES": ["nonexistent_category"]},
+        [("nonexistent_category", "DISABLED_CATEGORIES")],
+        id="unknown_disabled_category",
+    ),
+    pytest.param(
+        {"ENABLED_CATEGORIES": ["bad_category"]},
+        [("bad_category", "ENABLED_CATEGORIES")],
+        id="unknown_enabled_category",
+    ),
+    pytest.param(
+        {"RULE_SEVERITY": {"SM999": "INFO"}},
+        [("SM999", "RULE_SEVERITY")],
+        id="unknown_rule_in_severity",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": {"DISABLED_RULES": ["SM999"]}}},
+        [("SM999", "myapp")],
+        id="app_unknown_rule",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": {"DISABLED_CATEGORIES": ["bad_category"]}}},
+        [("bad_category", "myapp")],
+        id="app_unknown_category",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": ["SM001"]}},
+        [("myapp", "dictionary")],
+        id="app_config_not_a_dict",
+    ),
+    pytest.param(
+        {"DISABLED_RULES": ["SM999", "SM888"], "DISABLED_CATEGORIES": ["bad1", "bad2"]},
+        [("SM999",), ("SM888",), ("bad1",), ("bad2",)],
+        id="several_errors",
+    ),
+    pytest.param(
+        {"DISABLED_RULES": ["SM001", "", "SM002"]}, [("''",)], id="empty_rule_id"
+    ),
+]
+
+
+@pytest.mark.parametrize("config,expected", VALIDATION)
+def test_validate_config(config, expected):
+    with override_settings(SAFE_MIGRATIONS=config):
+        warnings = validate_config()
+    assert len(warnings) == len(expected), warnings
+    remaining = [w.lower() for w in warnings]
+    for parts in expected:
+        match = next(w for w in remaining if all(p.lower() in w for p in parts))
+        remaining.remove(match)
+
+
+@override_settings(SAFE_MIGRATIONS={"DISABLED_RULES": ["SM999"]})
+def test_log_config_warnings(caplog):
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations.conf"):
+        log_config_warnings()
+    assert any("SM999" in r.getMessage() for r in caplog.records)
+
+
+def test_read_pyproject_section(tmp_path):
+    """A [tool.django_safe_migrations] section is parsed and upper-cased."""
+    f = tmp_path / "pyproject.toml"
+    f.write_text(
+        "[tool.django_safe_migrations]\n"
+        'disabled_rules = ["SM006"]\n'
+        'database_vendor = "postgresql"\n'
+    )
+    assert conf._read_pyproject_section(str(f)) == {
+        "DISABLED_RULES": ["SM006"],
+        "DATABASE_VENDOR": "postgresql",
+    }
+
+
+def test_read_pyproject_missing():
+    assert conf._read_pyproject_section("/no/such/pyproject.toml") == {}
+
+
+def test_settings_win_over_pyproject(monkeypatch):
+    monkeypatch.setattr(
+        conf,
+        "load_pyproject_config",
+        lambda: {"DISABLED_RULES": ["SM006"], "DATABASE_VENDOR": "mysql"},
+    )
+    with override_settings(SAFE_MIGRATIONS={"DATABASE_VENDOR": "postgresql"}):
+        cfg = conf.get_config()
+    assert cfg["DATABASE_VENDOR"] == "postgresql"  # settings win
+    assert cfg["DISABLED_RULES"] == ["SM006"]  # pyproject-only key kept
