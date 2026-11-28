@@ -1,5 +1,6 @@
 """Tests for the MigrationAnalyzer."""
 
+import pytest
 from django.db import migrations, models
 from django.test import override_settings
 
@@ -72,29 +73,21 @@ class TestMigrationAnalyzer:
         sqlite_issues = sqlite_analyzer.analyze_migration(migration)
         assert not any(issue.rule_id == "SM010" for issue in sqlite_issues)
 
-    def test_get_summary(self, mock_migration_factory):
-        """Test summary generation."""
-        operations = [
-            migrations.AddField(
-                model_name="user",
-                name="email",
-                field=models.CharField(max_length=255),  # Error
-            ),
-            migrations.RemoveField(
-                model_name="user",
-                name="old_field",
-            ),  # Warning
+    def test_get_summary(self):
+        """get_summary counts issues by severity, rule and app."""
+        from django_safe_migrations.rules.base import Issue, Severity
+
+        issues = [
+            Issue("SM001", Severity.ERROR, "op", "m", app_label="a"),
+            Issue("SM001", Severity.ERROR, "op", "m", app_label="b"),
+            Issue("SM002", Severity.WARNING, "op", "m", app_label="a"),
         ]
-        migration = mock_migration_factory([operations[0]])
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-        issues = analyzer.analyze_migration(migration)
-        summary = analyzer.get_summary(issues)
-
-        assert "total" in summary
-        assert "by_severity" in summary
-        assert "by_rule" in summary
-        assert summary["total"] >= 1
+        summary = MigrationAnalyzer.get_summary(issues)
+        assert summary["total"] == 3
+        assert summary["by_severity"]["error"] == 2
+        assert summary["by_severity"]["warning"] == 1
+        assert summary["by_rule"] == {"SM001": 2, "SM002": 1}
+        assert summary["by_app"] == {"a": 2, "b": 1}
 
     def test_custom_rules(self, mock_migration_factory):
         """Test analyzer with custom rule set."""
@@ -147,15 +140,6 @@ class TestMigrationAnalyzer:
 class TestErrorRecovery:
     """Tests for error recovery with malformed migrations."""
 
-    def test_migration_without_operations(self, mock_migration_factory):
-        """Test analyzer handles migration without operations list gracefully."""
-        migration = mock_migration_factory([])
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should not raise, returns empty list
-        issues = analyzer.analyze_migration(migration)
-        assert issues == []
-
     def test_migration_module_not_importable(self, mock_migration_factory):
         """An issue from an unimportable migration module is still enriched."""
         operation = migrations.AddField(
@@ -175,86 +159,63 @@ class TestErrorRecovery:
             "0001_test",
         )
 
-    def test_operation_with_missing_attributes(self, mock_migration_factory):
-        """Test analyzer handles operations with missing expected attributes."""
-
-        class MalformedOperation:
-            """An operation-like object missing expected attributes."""
-
-            pass
-
-        migration = mock_migration_factory([])
-        migration.operations = [MalformedOperation()]
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
-
-    def test_field_with_unusual_attributes(self):
-        """Test analyzer handles fields with unusual attribute values."""
-
-        class UnusualField:
-            """A field with unexpected attribute types."""
-
-            null = "not_a_bool"  # Should be bool
-            default = object()  # Unusual default
-            unique = 123  # Should be bool
-
-        operation = migrations.AddField(
-            model_name="user",
-            name="test_field",
-            field=UnusualField(),
-        )
-
-        from unittest.mock import Mock
-
-        migration = Mock()
-        migration.operations = [operation]
-        migration.app_label = "testapp"
-        migration.name = "0001_test"
-        migration.__module__ = "testapp.migrations.0001_test"
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully without crashing
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
-
     def test_analyze_empty_app(self):
-        """Test analyzer handles app with no migrations."""
+        """An app with no migrations yields no issues."""
         analyzer = MigrationAnalyzer(db_vendor="postgresql")
+        assert analyzer.analyze_app("nonexistent_app_12345") == []
 
-        # Should return empty list for non-existent app
-        issues = analyzer.analyze_app("nonexistent_app_12345")
+
+class _MalformedOperation:
+    """An operation-like object missing every expected attribute."""
+
+
+class _UnusualField:
+    """A field with unexpected attribute types."""
+
+    null = "not_a_bool"
+    default = object()
+    unique = 123
+
+
+@pytest.mark.parametrize(
+    "operations",
+    [
+        pytest.param([], id="no_operations"),
+        pytest.param([_MalformedOperation()], id="operation_without_attributes"),
+        pytest.param(
+            [migrations.AddField("user", "test_field", _UnusualField())],
+            id="field_with_unusual_attributes",
+        ),
+        # A lambda has no retrievable source for the RunPython rules.
+        pytest.param(
+            [migrations.RunPython(code=lambda apps, schema_editor: None)],
+            id="runpython_lambda",
+        ),
+    ],
+)
+def test_malformed_input_does_not_crash(mock_migration_factory, operations):
+    migration = mock_migration_factory(operations)
+    issues = MigrationAnalyzer(db_vendor="postgresql").analyze_migration(migration)
+    assert isinstance(issues, list)
+    if not operations:
         assert issues == []
-
-    def test_runpython_with_lambda(self, mock_migration_factory):
-        """Test analyzer handles RunPython with lambda (no source available)."""
-        operation = migrations.RunPython(
-            code=lambda apps, schema_editor: None,
-            reverse_code=None,
-        )
-
-        migration = mock_migration_factory([operation])
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully (SM026 may skip due to no source)
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
 
 
 class TestAnalyzeAll:
     """Tests for MigrationAnalyzer.analyze_all."""
 
-    def test_analyze_all_excludes_apps(self):
-        """Test that analyze_all respects exclude_apps parameter."""
+    @pytest.mark.parametrize(
+        "excluded",
+        # Excluding only testapp still analyses django.contrib migrations,
+        # which include an AlterField after another operation.
+        [("testapp",), ("testapp", "admin", "auth", "contenttypes")],
+        ids=["one", "several"],
+    )
+    def test_analyze_all_excludes_apps(self, excluded):
+        """analyze_all skips every app in exclude_apps."""
         analyzer = MigrationAnalyzer(db_vendor="postgresql")
-        # Exclude testapp — should get no testapp issues
-        issues = analyzer.analyze_all(exclude_apps=["testapp"])
-        testapp_issues = [i for i in issues if i.app_label == "testapp"]
-        assert len(testapp_issues) == 0
+        issues = analyzer.analyze_all(exclude_apps=list(excluded))
+        assert all(issue.app_label not in excluded for issue in issues)
 
     def test_analyze_all_includes_testapp(self):
         """Test that analyze_all finds issues in testapp when not excluded."""
@@ -272,20 +233,6 @@ class TestAnalyzeAll:
         )
         testapp_issues = [i for i in issues if i.app_label == "testapp"]
         assert len(testapp_issues) > 0
-
-    def test_analyze_all_exclude_multiple(self):
-        """Test that multiple apps can be excluded."""
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-        issues = analyzer.analyze_all(
-            exclude_apps=["testapp", "admin", "auth", "contenttypes"]
-        )
-        for issue in issues:
-            assert issue.app_label not in (
-                "testapp",
-                "admin",
-                "auth",
-                "contenttypes",
-            )
 
 
 class TestAnalyzeNewMigrations:
@@ -533,71 +480,38 @@ class TestSquashedMigrations:
             assert isinstance(issues, list)
 
 
-class TestSeverityOverrides:
-    """Tests for severity overrides via Django settings."""
-
-    @override_settings(
-        SAFE_MIGRATIONS={
-            "RULE_SEVERITY": {"SM002": "INFO"},
-            "EXCLUDED_APPS": [],
-        }
-    )
-    def test_severity_override_downgrades_to_info(self, mock_migration_factory):
-        """Test that RULE_SEVERITY overrides change issue severity."""
-        from django_safe_migrations.rules.base import Severity
-
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="old_field",
+@pytest.mark.parametrize(
+    "config,operation,rule_id,severity",
+    [
+        pytest.param(
+            {"RULE_SEVERITY": {"SM002": "INFO"}, "EXCLUDED_APPS": []},
+            migrations.RemoveField("user", "old_field"),
+            "SM002",
+            "info",
+            id="warning_downgraded_to_info",
+        ),
+        pytest.param(
+            {},
+            migrations.RemoveField("user", "old_field"),
+            "SM002",
+            "warning",
+            id="default_without_override",
+        ),
+        pytest.param(
+            {"RULE_SEVERITY": {"SM001": "WARNING"}, "EXCLUDED_APPS": []},
+            migrations.AddField("user", "email", models.CharField(max_length=255)),
+            "SM001",
+            "warning",
+            id="error_downgraded_to_warning",
+        ),
+    ],
+)
+def test_severity_override(
+    mock_migration_factory, config, operation, rule_id, severity
+):
+    with override_settings(SAFE_MIGRATIONS=config):
+        issues = MigrationAnalyzer(db_vendor="postgresql").analyze_migration(
+            mock_migration_factory([operation])
         )
-        migration = mock_migration_factory([operation])
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-        issues = analyzer.analyze_migration(migration)
-
-        sm002_issues = [i for i in issues if i.rule_id == "SM002"]
-        assert len(sm002_issues) == 1
-        assert sm002_issues[0].severity == Severity.INFO
-
-    def test_severity_default_without_override(self, mock_migration_factory):
-        """Test that SM002 uses default severity without override."""
-        from django_safe_migrations.rules.base import Severity
-
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="old_field",
-        )
-        migration = mock_migration_factory([operation])
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-        issues = analyzer.analyze_migration(migration)
-
-        sm002_issues = [i for i in issues if i.rule_id == "SM002"]
-        assert len(sm002_issues) == 1
-        assert sm002_issues[0].severity == Severity.WARNING
-
-    @override_settings(
-        SAFE_MIGRATIONS={
-            "RULE_SEVERITY": {"SM001": "WARNING"},
-            "EXCLUDED_APPS": [],
-        }
-    )
-    def test_severity_override_downgrades_error_to_warning(
-        self, mock_migration_factory
-    ):
-        """Test that an error rule can be downgraded to warning."""
-        from django_safe_migrations.rules.base import Severity
-
-        operation = migrations.AddField(
-            model_name="user",
-            name="email",
-            field=models.CharField(max_length=255),
-        )
-        migration = mock_migration_factory([operation])
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-        issues = analyzer.analyze_migration(migration)
-
-        sm001_issues = [i for i in issues if i.rule_id == "SM001"]
-        assert len(sm001_issues) == 1
-        assert sm001_issues[0].severity == Severity.WARNING
+    matching = [i for i in issues if i.rule_id == rule_id]
+    assert [i.severity.value for i in matching] == [severity]

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from django_safe_migrations.analyzer import MigrationAnalyzer
 from django_safe_migrations.cache import (
     CACHE_VERSION,
@@ -53,48 +55,47 @@ class TestFileSha256:
         assert file_sha256(str(a)) != file_sha256(str(b))
 
 
-class TestFingerprint:
-    """Tests for compute_fingerprint."""
+@pytest.mark.parametrize(
+    "a,b,same",
+    [
+        # The rule set is order-independent.
+        (
+            (("postgresql", ["SM001", "SM002"]), {}),
+            (("postgresql", ["SM002", "SM001"]), {}),
+            True,
+        ),
+        ((("postgresql", ["SM001"]), {}), (("mysql", ["SM001"]), {}), False),
+        (
+            (("postgresql", ["SM001"]), {}),
+            (("postgresql", ["SM001", "SM002"]), {}),
+            False,
+        ),
+        # --check-reverse adds RV0xx issues, so it must change the key.
+        (
+            (("postgresql", ["SM001"]), {"check_reverse": False}),
+            (("postgresql", ["SM001"]), {"check_reverse": True}),
+            False,
+        ),
+    ],
+    ids=["rule_order_ignored", "vendor", "rule_set", "check_reverse"],
+)
+def test_fingerprint(a, b, same):
+    (args_a, kw_a), (args_b, kw_b) = a, b
+    assert (
+        compute_fingerprint(*args_a, **kw_a) == compute_fingerprint(*args_b, **kw_b)
+    ) is same
 
-    def test_stable_for_same_inputs(self):
-        """Identical inputs produce identical fingerprints."""
-        fp1 = compute_fingerprint("postgresql", ["SM001", "SM002"])
-        fp2 = compute_fingerprint("postgresql", ["SM002", "SM001"])  # order-independent
-        assert fp1 == fp2
 
-    def test_differs_by_vendor(self):
-        """Changing the vendor changes the fingerprint."""
-        assert compute_fingerprint("postgresql", ["SM001"]) != compute_fingerprint(
-            "mysql", ["SM001"]
-        )
-
-    def test_differs_by_ruleset(self):
-        """Changing the active rule set changes the fingerprint."""
-        assert compute_fingerprint("postgresql", ["SM001"]) != compute_fingerprint(
-            "postgresql", ["SM001", "SM002"]
-        )
-
-    def test_differs_by_check_reverse(self):
-        """Toggling reverse analysis changes the fingerprint (RV0xx issues)."""
-        base = compute_fingerprint("postgresql", ["SM001"], check_reverse=False)
-        rev = compute_fingerprint("postgresql", ["SM001"], check_reverse=True)
-        assert base != rev
-
-
-class TestIssueRoundTrip:
-    """Issue.to_dict / from_dict round-trips for the cache."""
-
-    def test_round_trip_preserves_all_fields(self):
-        """from_dict(to_dict(issue)) reproduces every field, severity enum included."""
-        issue = _issue()
-        restored = Issue.from_dict(issue.to_dict())
-        assert restored == issue
-        assert restored.severity is Severity.WARNING
-
-    def test_round_trip_with_nones(self):
-        """Optional fields left as None survive the round-trip."""
-        issue = _issue(suggestion=None, line_number=None, operation_index=None)
-        assert Issue.from_dict(issue.to_dict()) == issue
+@pytest.mark.parametrize(
+    "issue",
+    [_issue(), _issue(suggestion=None, line_number=None, operation_index=None)],
+    ids=["all_fields", "optional_fields_none"],
+)
+def test_issue_round_trip(issue):
+    """from_dict(to_dict(issue)) reproduces every field, severity enum included."""
+    restored = Issue.from_dict(issue.to_dict())
+    assert restored == issue
+    assert restored.severity is Severity.WARNING
 
 
 class TestAnalysisCache:
