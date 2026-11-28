@@ -5,350 +5,35 @@ import inspect
 import pytest
 from django.db import migrations
 
-from django_safe_migrations.rules.base import Severity
 from django_safe_migrations.rules.run_sql import (
+    ConstraintMissingNotValidRule,
+    DirectModelImportInRunPythonRule,
+    DropDatabaseInRunSQLRule,
     EnumAddValueInTransactionRule,
     LargeDataMigrationRule,
+    PreferIfExistsRule,
+    RequireLockTimeoutRule,
     RunPythonNoBatchingRule,
     RunPythonWithoutReverseRule,
     RunSQLWithoutReverseRule,
     SQLInjectionPatternRule,
+    TransactionNestingInRunSQLRule,
+    TruncateInRunSQLRule,
 )
-
-
-class TestRunSQLWithoutReverseRule:
-    """Tests for RunSQLWithoutReverseRule (SM007)."""
-
-    def test_detects_runsql_without_reverse(self, mock_migration):
-        """Test that rule detects RunSQL without reverse_sql."""
-        rule = RunSQLWithoutReverseRule()
-        operation = migrations.RunSQL(
-            sql="CREATE INDEX idx ON users (email)",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM007"
-        assert issue.severity == Severity.WARNING
-        assert "reverse_sql" in issue.message
-
-    def test_allows_runsql_with_reverse(self, mock_migration):
-        """Test that rule allows RunSQL with reverse_sql."""
-        rule = RunSQLWithoutReverseRule()
-        operation = migrations.RunSQL(
-            sql="CREATE INDEX idx ON users (email)",
-            reverse_sql="DROP INDEX idx",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_allows_runsql_with_noop_reverse(self, mock_migration):
-        """Test that rule allows RunSQL with noop reverse."""
-        rule = RunSQLWithoutReverseRule()
-        operation = migrations.RunSQL(
-            sql="COMMENT ON TABLE users IS 'User accounts'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-
-class TestEnumAddValueInTransactionRule:
-    """Tests for EnumAddValueInTransactionRule (SM012)."""
-
-    def test_detects_enum_add_value_in_atomic_migration(self, mock_migration):
-        """Test that rule detects ALTER TYPE ADD VALUE in atomic migration."""
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(
-            sql="ALTER TYPE status_enum ADD VALUE 'pending'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        # Default migration is atomic=True
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM012"
-        assert issue.severity == Severity.ERROR
-        assert "atomic=False" in issue.message
-
-    def test_allows_enum_add_value_in_non_atomic_migration(self):
-        """Test that rule allows ALTER TYPE ADD VALUE in non-atomic migration."""
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(
-            sql="ALTER TYPE status_enum ADD VALUE 'pending'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-
-        class NonAtomicMigration:
-            """Mock migration with atomic=False."""
-
-            app_label = "testapp"
-            name = "0001_test"
-            atomic = False
-
-        issue = rule.check(operation, NonAtomicMigration())
-
-        assert issue is None
-
-    def test_ignores_regular_sql(self, mock_migration):
-        """Test that rule ignores SQL without enum operations."""
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(
-            sql="CREATE INDEX idx ON users (email)",
-            reverse_sql="DROP INDEX idx",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_does_not_match_plain_add_value_words(self, mock_migration):
-        r"""Test that SM012 does not match 'ADD VALUE' outside ALTER TYPE context.
-
-        The v0.5.0 fix removed the broad 'add\s+value' pattern that would
-        match any SQL containing those words.
-        """
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(
-            sql="INSERT INTO config (key, val) VALUES ('add', 'value')",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_still_detects_alter_type_add_value(self, mock_migration):
-        """Test that SM012 still detects the full ALTER TYPE ... ADD VALUE pattern."""
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(
-            sql="ALTER TYPE my_enum ADD VALUE 'new_entry'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM012"
-
-    def test_detects_schema_qualified_enum(self, mock_migration):
-        """SM012 detects a schema-qualified enum type name."""
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(
-            sql="ALTER TYPE myschema.my_enum ADD VALUE 'new_entry'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM012"
-
-    def test_detects_quoted_enum(self, mock_migration):
-        """SM012 detects a double-quoted enum type name."""
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(
-            sql="ALTER TYPE \"My Enum\" ADD VALUE 'new_entry'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM012"
-
-
-class TestLargeDataMigrationRule:
-    """Tests for LargeDataMigrationRule (SM008)."""
-
-    def test_detects_runpython_operation(self, mock_migration):
-        """Test that rule detects RunPython operations."""
-        rule = LargeDataMigrationRule()
-
-        def forward_func(apps, schema_editor):
-            pass
-
-        operation = migrations.RunPython(forward_func)
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM008"
-        assert issue.severity == Severity.INFO
-        assert "batch" in issue.message.lower() or "slow" in issue.message.lower()
-
-
-class TestRunPythonWithoutReverseRule:
-    """Tests for RunPythonWithoutReverseRule (SM016)."""
-
-    def test_detects_runpython_without_reverse(self, mock_migration):
-        """Test that rule detects RunPython without reverse_code."""
-        rule = RunPythonWithoutReverseRule()
-
-        def forward_func(apps, schema_editor):
-            pass
-
-        operation = migrations.RunPython(forward_func)
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM016"
-        assert issue.severity == Severity.INFO
-        assert "reverse_code" in issue.message
-
-    def test_allows_runpython_with_reverse(self, mock_migration):
-        """Test that rule allows RunPython with reverse_code."""
-        rule = RunPythonWithoutReverseRule()
-
-        def forward_func(apps, schema_editor):
-            pass
-
-        def reverse_func(apps, schema_editor):
-            pass
-
-        operation = migrations.RunPython(forward_func, reverse_code=reverse_func)
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_allows_runpython_with_noop_reverse(self, mock_migration):
-        """Test that rule allows RunPython with noop reverse."""
-        rule = RunPythonWithoutReverseRule()
-
-        def forward_func(apps, schema_editor):
-            pass
-
-        operation = migrations.RunPython(
-            forward_func, reverse_code=migrations.RunPython.noop
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_ignores_runsql_operations(self, mock_migration):
-        """Test that rule ignores RunSQL operations."""
-        rule = RunPythonWithoutReverseRule()
-        operation = migrations.RunSQL(sql="SELECT 1")
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-
-class TestSQLInjectionPatternRule:
-    """Tests for SQLInjectionPatternRule (SM024)."""
-
-    def test_detects_percent_s_formatting(self, mock_migration):
-        """Test that rule detects %s formatting in SQL."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="SELECT * FROM users WHERE id = %s",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM024"
-        assert issue.severity == Severity.ERROR
-        assert (
-            "injection" in issue.message.lower() or "pattern" in issue.message.lower()
-        )
-
-    def test_detects_named_formatting(self, mock_migration):
-        """Test that rule detects %(name)s formatting in SQL."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="SELECT * FROM users WHERE name = %(name)s",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM024"
-
-    def test_detects_format_string_pattern(self, mock_migration):
-        """Test that rule detects {name} format strings."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="SELECT * FROM users WHERE id = {user_id}",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM024"
-
-    def test_detects_string_concatenation(self, mock_migration):
-        """Test that rule detects string concatenation patterns."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="SELECT * FROM users WHERE name = '" + "test'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        # Note: This tests the pattern detection in the SQL string itself
-        issue = rule.check(operation, mock_migration)
-
-        # The concatenation happens at test time, so the actual SQL is safe
-        # This test verifies the rule checks for concatenation patterns
-        assert issue is None  # The string was concatenated at test time
-
-    def test_allows_static_sql(self, mock_migration):
-        """Test that rule allows static SQL strings."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="CREATE INDEX idx_email ON users (email)",
-            reverse_sql="DROP INDEX idx_email",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_allows_like_percent_pattern(self, mock_migration):
-        """Test that SM024 does not flag LIKE '%something%' patterns.
-
-        The v0.5.0 fix uses (?<!')%s(?!') to exclude %s inside quotes.
-        """
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="SELECT * FROM users WHERE email LIKE '%something%'",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_allows_empty_json_braces(self, mock_migration):
-        """Test that SM024 does not flag empty {} braces (JSON/array syntax).
-
-        The v0.5.0 fix requires an identifier inside braces: {name} not {}.
-        """
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="SELECT '{}'::jsonb",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_still_detects_named_format_braces(self, mock_migration):
-        """Test that SM024 still detects {user_id} format strings."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="SELECT * FROM users WHERE id = {user_id}",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM024"
-
-    def test_still_detects_bare_percent_s(self, mock_migration):
-        """Test that SM024 still detects bare %s outside quotes."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(
-            sql="UPDATE users SET name = %s WHERE id = 1",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM024"
+from tests.conftest import MockMigration
+from tests.unit.rules.cases import assert_case, fires, silent
+
+_LOCK_TIMEOUT = migrations.RunSQL(
+    sql="SET lock_timeout = '5s'", reverse_sql=migrations.RunSQL.noop
+)
+_DDL = migrations.RunSQL(
+    sql="ALTER TABLE users ADD COLUMN age INTEGER",
+    reverse_sql=migrations.RunSQL.noop,
+)
+_DDL_WITH_REVERSE = migrations.RunSQL(
+    sql="ALTER TABLE users ADD COLUMN age INTEGER",
+    reverse_sql="ALTER TABLE users DROP COLUMN age",
+)
 
 
 def _source_inspection_available() -> bool:
@@ -360,664 +45,616 @@ def _source_inspection_available() -> bool:
         return False
 
 
-@pytest.mark.skipif(
-    not _source_inspection_available(),
-    reason="Source inspection not available in this environment",
-)
-class TestRunPythonNoBatchingRule:
-    """Tests for RunPythonNoBatchingRule (SM026).
-
-    Note: These tests rely on inspect.getsource() which may not work in all
-    environments (e.g., Docker with volume-mounted code from different paths).
-    """
-
-    def test_detects_all_without_iterator(self, mock_migration):
-        """Test that rule detects .all() without .iterator()."""
-        rule = RunPythonNoBatchingRule()
-
-        def migrate_data(apps, schema_editor):
-            Model = apps.get_model("myapp", "Model")
-            for obj in Model.objects.all():
-                obj.save()
-
-        operation = migrations.RunPython(migrate_data)
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM026"
-        assert issue.severity == Severity.WARNING
-        assert "migrate_data" in issue.message
-        assert "all()" in issue.message.lower() or "batch" in issue.message.lower()
-
-    def test_allows_all_with_iterator(self, mock_migration):
-        """Test that rule allows .all() with .iterator()."""
-        rule = RunPythonNoBatchingRule()
-
-        def migrate_data(apps, schema_editor):
-            Model = apps.get_model("myapp", "Model")
-            for obj in Model.objects.all().iterator(chunk_size=1000):
-                obj.save()
-
-        operation = migrations.RunPython(migrate_data)
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_allows_values_list(self, mock_migration):
-        """Test that rule allows .values_list() usage."""
-        rule = RunPythonNoBatchingRule()
-
-        def migrate_data(apps, schema_editor):
-            Model = apps.get_model("myapp", "Model")
-            ids = Model.objects.all().values_list("id", flat=True)
-            return list(ids)
-
-        operation = migrations.RunPython(migrate_data)
-        issue = rule.check(operation, mock_migration)
-
-        # values_list is memory efficient
-        assert issue is None
-
-    def test_allows_batching_pattern(self, mock_migration):
-        """Test that rule allows explicit batching."""
-        rule = RunPythonNoBatchingRule()
-
-        def migrate_data(apps, schema_editor):
-            Model = apps.get_model("myapp", "Model")
-            batch_size = 1000
-            for batch in Model.objects.all()[:batch_size]:
-                batch.save()
-
-        operation = migrations.RunPython(migrate_data)
-        issue = rule.check(operation, mock_migration)
-
-        # Has batching pattern
-        assert issue is None
+def forward_func(apps, schema_editor):
+    pass
 
 
-class TestRequireLockTimeoutRule:
-    """Tests for RequireLockTimeoutRule (SM035)."""
+def forward_func_2(apps, schema_editor):
+    pass
 
-    def test_detects_alter_table_without_lock_timeout(self, mock_migration):
-        """Test that rule detects ALTER TABLE without lock_timeout."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
 
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
-            sql="ALTER TABLE users ADD COLUMN age INTEGER",
-            reverse_sql="ALTER TABLE users DROP COLUMN age",
-        )
-        issue = rule.check(operation, mock_migration)
+def forward_func_3(apps, schema_editor):
+    pass
 
-        assert issue is not None
-        assert issue.rule_id == "SM035"
-        assert issue.severity == Severity.INFO
-        assert "lock_timeout" in issue.message.lower()
 
-    def test_detects_create_index_without_lock_timeout(self, mock_migration):
-        """Test that rule detects CREATE INDEX without lock_timeout."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
+def reverse_func(apps, schema_editor):
+    pass
 
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+
+def forward_func_4(apps, schema_editor):
+    pass
+
+
+def migrate_data(apps, schema_editor):
+    Model = apps.get_model("myapp", "Model")
+    for obj in Model.objects.all():
+        obj.save()
+
+
+def migrate_data_2(apps, schema_editor):
+    Model = apps.get_model("myapp", "Model")
+    for obj in Model.objects.all().iterator(chunk_size=1000):
+        obj.save()
+
+
+def migrate_data_3(apps, schema_editor):
+    Model = apps.get_model("myapp", "Model")
+    ids = Model.objects.all().values_list("id", flat=True)
+    return list(ids)
+
+
+def migrate_data_4(apps, schema_editor):
+    Model = apps.get_model("myapp", "Model")
+    batch_size = 1000
+    for batch in Model.objects.all()[:batch_size]:
+        batch.save()
+
+
+def forward(apps, schema_editor):
+    from myapp.models import User  # noqa: F401  (never executed)
+
+    User.objects.all().update(active=True)
+
+
+def forward_2(apps, schema_editor):
+    user = apps.get_model("myapp", "User")
+    user.objects.all().update(active=True)
+
+
+SM007_CASES = [
+    fires(
+        "detects_runsql_without_reverse",
+        migrations.RunSQL(
+            sql="CREATE INDEX idx ON users (email)",
+        ),
+        "reverse_sql",
+    ),
+    silent(
+        "allows_runsql_with_reverse",
+        migrations.RunSQL(
+            sql="CREATE INDEX idx ON users (email)",
+            reverse_sql="DROP INDEX idx",
+        ),
+    ),
+    silent(
+        "allows_runsql_with_noop_reverse",
+        migrations.RunSQL(
+            sql="COMMENT ON TABLE users IS 'User accounts'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM007_CASES)
+def test_sm007(operation, expected, contains, ctx):
+    """SM007 (RunSQLWithoutReverseRule)."""
+    assert_case(RunSQLWithoutReverseRule, operation, expected, contains, ctx)
+
+
+SM012_CASES = [
+    fires(
+        "detects_enum_add_value_in_atomic_migration",
+        migrations.RunSQL(
+            sql="ALTER TYPE status_enum ADD VALUE 'pending'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+        "atomic=False",
+    ),
+    silent(
+        "ignores_regular_sql",
+        migrations.RunSQL(
+            sql="CREATE INDEX idx ON users (email)",
+            reverse_sql="DROP INDEX idx",
+        ),
+    ),
+    silent(
+        "does_not_match_plain_add_value_words",
+        migrations.RunSQL(
+            sql="INSERT INTO config (key, val) VALUES ('add', 'value')",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    fires(
+        "still_detects_alter_type_add_value",
+        migrations.RunSQL(
+            sql="ALTER TYPE my_enum ADD VALUE 'new_entry'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    fires(
+        "detects_schema_qualified_enum",
+        migrations.RunSQL(
+            sql="ALTER TYPE myschema.my_enum ADD VALUE 'new_entry'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    fires(
+        "detects_quoted_enum",
+        migrations.RunSQL(
+            sql="ALTER TYPE \"My Enum\" ADD VALUE 'new_entry'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    silent(
+        "allows_enum_add_value_in_non_atomic_migration",
+        migrations.RunSQL(
+            sql="ALTER TYPE status_enum ADD VALUE 'pending'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+        atomic=False,
+    ),
+]
+
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM012_CASES)
+def test_sm012(operation, expected, contains, ctx):
+    """SM012 (EnumAddValueInTransactionRule)."""
+    assert_case(EnumAddValueInTransactionRule, operation, expected, contains, ctx)
+
+
+SM008_CASES = [
+    fires("detects_runpython_operation", migrations.RunPython(forward_func)),
+]
+
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM008_CASES)
+def test_sm008(operation, expected, contains, ctx):
+    """SM008 (LargeDataMigrationRule)."""
+    assert_case(LargeDataMigrationRule, operation, expected, contains, ctx)
+
+
+SM016_CASES = [
+    fires(
+        "detects_runpython_without_reverse",
+        migrations.RunPython(forward_func_2),
+        "reverse_code",
+    ),
+    silent(
+        "allows_runpython_with_reverse",
+        migrations.RunPython(forward_func_3, reverse_code=reverse_func),
+    ),
+    silent(
+        "allows_runpython_with_noop_reverse",
+        migrations.RunPython(forward_func_4, reverse_code=migrations.RunPython.noop),
+    ),
+    silent("ignores_runsql_operations", migrations.RunSQL(sql="SELECT 1")),
+]
+
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM016_CASES)
+def test_sm016(operation, expected, contains, ctx):
+    """SM016 (RunPythonWithoutReverseRule)."""
+    assert_case(RunPythonWithoutReverseRule, operation, expected, contains, ctx)
+
+
+SM024_CASES = [
+    fires(
+        "detects_percent_s_formatting",
+        migrations.RunSQL(
+            sql="SELECT * FROM users WHERE id = %s",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    fires(
+        "detects_named_formatting",
+        migrations.RunSQL(
+            sql="SELECT * FROM users WHERE name = %(name)s",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    fires(
+        "detects_format_string_pattern",
+        migrations.RunSQL(
+            sql="SELECT * FROM users WHERE id = {user_id}",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    silent(
+        "detects_string_concatenation",
+        migrations.RunSQL(
+            sql="SELECT * FROM users WHERE name = '" + "test'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    silent(
+        "allows_static_sql",
+        migrations.RunSQL(
             sql="CREATE INDEX idx_email ON users (email)",
             reverse_sql="DROP INDEX idx_email",
-        )
-        issue = rule.check(operation, mock_migration)
+        ),
+    ),
+    silent(
+        "allows_like_percent_pattern",
+        migrations.RunSQL(
+            sql="SELECT * FROM users WHERE email LIKE '%something%'",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    silent(
+        "allows_empty_json_braces",
+        migrations.RunSQL(
+            sql="SELECT '{}'::jsonb",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    fires(
+        "still_detects_named_format_braces",
+        migrations.RunSQL(
+            sql="SELECT * FROM users WHERE id = {user_id}",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+    fires(
+        "still_detects_bare_percent_s",
+        migrations.RunSQL(
+            sql="UPDATE users SET name = %s WHERE id = 1",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
+    ),
+]
 
-        assert issue is not None
-        assert issue.rule_id == "SM035"
 
-    def test_detects_drop_table_without_lock_timeout(self, mock_migration):
-        """Test that rule detects DROP TABLE without lock_timeout."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM024_CASES)
+def test_sm024(operation, expected, contains, ctx):
+    """SM024 (SQLInjectionPatternRule)."""
+    assert_case(SQLInjectionPatternRule, operation, expected, contains, ctx)
 
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+
+SM026_CASES = [
+    fires(
+        "detects_all_without_iterator",
+        migrations.RunPython(migrate_data),
+        "migrate_data",
+    ),
+    silent("allows_all_with_iterator", migrations.RunPython(migrate_data_2)),
+    silent("allows_values_list", migrations.RunPython(migrate_data_3)),
+    silent("allows_batching_pattern", migrations.RunPython(migrate_data_4)),
+]
+
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM026_CASES)
+def test_sm026(operation, expected, contains, ctx):
+    """SM026 (RunPythonNoBatchingRule)."""
+    assert_case(RunPythonNoBatchingRule, operation, expected, contains, ctx)
+
+
+SM035_CASES = [
+    fires(
+        "detects_alter_table_without_lock_timeout",
+        migrations.RunSQL(
+            sql="ALTER TABLE users ADD COLUMN age INTEGER",
+            reverse_sql="ALTER TABLE users DROP COLUMN age",
+        ),
+        icontains=("lock_timeout",),
+    ),
+    fires(
+        "detects_create_index_without_lock_timeout",
+        migrations.RunSQL(
+            sql="CREATE INDEX idx_email ON users (email)",
+            reverse_sql="DROP INDEX idx_email",
+        ),
+    ),
+    fires(
+        "detects_drop_table_without_lock_timeout",
+        migrations.RunSQL(
             sql="DROP TABLE old_users",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM035"
-
-    def test_allows_ddl_with_lock_timeout_in_sql(self, mock_migration):
-        """Test that rule allows DDL when lock_timeout is in the SQL."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    silent(
+        "allows_ddl_with_lock_timeout_in_sql",
+        migrations.RunSQL(
             sql=[
                 "SET lock_timeout = '5s'",
                 "ALTER TABLE users ADD COLUMN age INTEGER",
                 "SET lock_timeout = '0'",
             ],
             reverse_sql="ALTER TABLE users DROP COLUMN age",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_allows_ddl_with_lock_timeout_in_same_migration(
-        self, mock_migration_factory
-    ):
-        """Test that rule allows DDL when lock_timeout is in another op."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        lock_timeout_op = migrations.RunSQL(sql="SET lock_timeout = '5s'")
-        ddl_op = migrations.RunSQL(
-            sql="ALTER TABLE users ADD COLUMN age INTEGER",
-            reverse_sql="ALTER TABLE users DROP COLUMN age",
-        )
-        mock_mig = mock_migration_factory(
-            operations=[lock_timeout_op, ddl_op],
-        )
-        issue = rule.check(ddl_op, mock_mig)
-
-        assert issue is None
-
-    def test_ignores_non_ddl_sql(self, mock_migration):
-        """Test that rule ignores non-DDL SQL statements."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    silent(
+        "ignores_non_ddl_sql",
+        migrations.RunSQL(
             sql="SELECT COUNT(*) FROM users",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_ignores_insert_sql(self, mock_migration):
-        """Test that rule ignores INSERT statements (not DDL)."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    silent(
+        "ignores_insert_sql",
+        migrations.RunSQL(
             sql="INSERT INTO config (key, value) VALUES ('version', '1.0')",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_detects_create_table_without_lock_timeout(self, mock_migration):
-        """Test that rule detects CREATE TABLE without lock_timeout."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "detects_create_table_without_lock_timeout",
+        migrations.RunSQL(
             sql="CREATE TABLE temp_users (id SERIAL PRIMARY KEY)",
             reverse_sql="DROP TABLE temp_users",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM035"
-
-    def test_detects_truncate_without_lock_timeout(self, mock_migration):
-        """Test that rule detects TRUNCATE without lock_timeout."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "detects_truncate_without_lock_timeout",
+        migrations.RunSQL(
             sql="TRUNCATE TABLE users",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM035"
-
-    def test_flags_lock_timeout_after_ddl_in_list(self, mock_migration):
-        """SM035 flags DDL when SET lock_timeout comes AFTER it in the list."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "flags_lock_timeout_after_ddl_in_list",
+        migrations.RunSQL(
             sql=[
                 "ALTER TABLE users ADD COLUMN age INTEGER",
                 "SET lock_timeout = '5s'",
             ],
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM035"
-
-    def test_allows_lock_timeout_before_ddl_in_list(self, mock_migration):
-        """SM035 stays silent when SET lock_timeout precedes the DDL."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    silent(
+        "allows_lock_timeout_before_ddl_in_list",
+        migrations.RunSQL(
             sql=[
                 "SET lock_timeout = '5s'",
                 "ALTER TABLE users ADD COLUMN age INTEGER",
                 "SET lock_timeout = '0'",
             ],
             reverse_sql=migrations.RunSQL.noop,
-        )
-
-        assert rule.check(operation, mock_migration) is None
-
-    def test_flags_ddl_when_lock_timeout_is_later_operation(
-        self, mock_migration_factory
-    ):
-        """SM035 flags a DDL op when lock_timeout is set in a LATER op."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        ddl_op = migrations.RunSQL(
-            sql="ALTER TABLE users ADD COLUMN age INTEGER",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        lock_op = migrations.RunSQL(
-            sql="SET lock_timeout = '5s'", reverse_sql=migrations.RunSQL.noop
-        )
-        migration = mock_migration_factory([ddl_op, lock_op])
-
-        rule = RequireLockTimeoutRule()
-        issue = rule.check(ddl_op, migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM035"
-
-    def test_allows_ddl_when_lock_timeout_is_earlier_operation(
-        self, mock_migration_factory
-    ):
-        """SM035 stays silent when an EARLIER op already set lock_timeout."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        lock_op = migrations.RunSQL(
-            sql="SET lock_timeout = '5s'", reverse_sql=migrations.RunSQL.noop
-        )
-        ddl_op = migrations.RunSQL(
-            sql="ALTER TABLE users ADD COLUMN age INTEGER",
-            reverse_sql=migrations.RunSQL.noop,
-        )
-        migration = mock_migration_factory([lock_op, ddl_op])
-
-        rule = RequireLockTimeoutRule()
-
-        assert rule.check(ddl_op, migration) is None
+        ),
+    ),
+    # lock_timeout set by another operation of the same migration.
+    silent(
+        "allows_ddl_with_lock_timeout_in_same_migration",
+        _DDL_WITH_REVERSE,
+        migration=MockMigration(
+            operations=[
+                migrations.RunSQL(sql="SET lock_timeout = '5s'"),
+                _DDL_WITH_REVERSE,
+            ]
+        ),
+    ),
+    fires(
+        "flags_ddl_when_lock_timeout_is_later_operation",
+        _DDL,
+        migration=MockMigration(operations=[_DDL, _LOCK_TIMEOUT]),
+    ),
+    silent(
+        "allows_ddl_when_lock_timeout_is_earlier_operation",
+        _DDL,
+        migration=MockMigration(operations=[_LOCK_TIMEOUT, _DDL]),
+    ),
+]
 
 
-class TestPreferIfExistsRule:
-    """Tests for PreferIfExistsRule (SM036)."""
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM035_CASES)
+def test_sm035(operation, expected, contains, ctx):
+    """SM035 (RequireLockTimeoutRule)."""
+    assert_case(RequireLockTimeoutRule, operation, expected, contains, ctx)
 
-    def test_detects_create_table_without_if_not_exists(self, mock_migration):
-        """Test that rule detects CREATE TABLE without IF NOT EXISTS."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
 
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+SM036_CASES = [
+    fires(
+        "detects_create_table_without_if_not_exists",
+        migrations.RunSQL(
             sql="CREATE TABLE temp_users (id SERIAL PRIMARY KEY)",
             reverse_sql="DROP TABLE temp_users",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
-        assert issue.severity == Severity.INFO
-        assert "CREATE TABLE" in issue.message
-        assert "IF NOT EXISTS" in issue.message
-
-    def test_allows_create_table_with_if_not_exists(self, mock_migration):
-        """Test that rule allows CREATE TABLE IF NOT EXISTS."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+        "CREATE TABLE",
+        "IF NOT EXISTS",
+    ),
+    silent(
+        "allows_create_table_with_if_not_exists",
+        migrations.RunSQL(
             sql="CREATE TABLE IF NOT EXISTS temp_users (id SERIAL PRIMARY KEY)",
             reverse_sql="DROP TABLE IF EXISTS temp_users",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_detects_drop_table_without_if_exists(self, mock_migration):
-        """Test that rule detects DROP TABLE without IF EXISTS."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "detects_drop_table_without_if_exists",
+        migrations.RunSQL(
             sql="DROP TABLE old_users",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
-        assert "DROP TABLE" in issue.message
-        assert "IF EXISTS" in issue.message
-
-    def test_allows_drop_table_with_if_exists(self, mock_migration):
-        """Test that rule allows DROP TABLE IF EXISTS."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+        "DROP TABLE",
+        "IF EXISTS",
+    ),
+    silent(
+        "allows_drop_table_with_if_exists",
+        migrations.RunSQL(
             sql="DROP TABLE IF EXISTS old_users",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_ignores_non_table_ddl(self, mock_migration):
-        """Test that rule ignores CREATE INDEX and other non-table DDL."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    silent(
+        "ignores_non_table_ddl",
+        migrations.RunSQL(
             sql="CREATE INDEX idx_email ON users (email)",
             reverse_sql="DROP INDEX idx_email",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_ignores_select_statements(self, mock_migration):
-        """Test that rule ignores SELECT statements."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    silent(
+        "ignores_select_statements",
+        migrations.RunSQL(
             sql="SELECT * FROM users",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_case_insensitive_detection(self, mock_migration):
-        """Test that rule handles case-insensitive SQL."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "case_insensitive_detection",
+        migrations.RunSQL(
             sql="create table temp_users (id serial primary key)",
             reverse_sql="drop table temp_users",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
-
-    def test_case_insensitive_allows_if_not_exists(self, mock_migration):
-        """Test that rule handles case-insensitive IF NOT EXISTS."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    silent(
+        "case_insensitive_allows_if_not_exists",
+        migrations.RunSQL(
             sql="create table if not exists temp_users (id serial primary key)",
             reverse_sql="drop table if exists temp_users",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_handles_sql_list(self, mock_migration):
-        """Test that rule handles SQL provided as a list."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "handles_sql_list",
+        migrations.RunSQL(
             sql=["CREATE TABLE temp_users (id SERIAL PRIMARY KEY)"],
             reverse_sql=["DROP TABLE temp_users"],
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
-
-    def test_detects_bare_create_among_safe_siblings_list(self, mock_migration):
-        """A bare CREATE TABLE is flagged even if a sibling uses IF NOT EXISTS."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "detects_bare_create_among_safe_siblings_list",
+        migrations.RunSQL(
             sql=[
                 "CREATE TABLE IF NOT EXISTS a (id INTEGER)",
                 "CREATE TABLE b (id INTEGER)",
             ],
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
-        assert "CREATE TABLE" in issue.message
-
-    def test_detects_bare_create_in_multistatement_string(self, mock_migration):
-        """A bare CREATE TABLE in a ';'-separated string is flagged."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+        "CREATE TABLE",
+    ),
+    fires(
+        "detects_bare_create_in_multistatement_string",
+        migrations.RunSQL(
             sql=(
                 "CREATE TABLE IF NOT EXISTS a (id INTEGER); "
                 "CREATE TABLE b (id INTEGER);"
             ),
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
-
-    def test_detects_bare_drop_among_safe_siblings(self, mock_migration):
-        """A bare DROP TABLE is flagged even if a sibling uses IF EXISTS."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "detects_bare_drop_among_safe_siblings",
+        migrations.RunSQL(
             sql="DROP TABLE IF EXISTS a; DROP TABLE b;",
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
-        assert "DROP TABLE" in issue.message
-
-    def test_allows_all_safe_multistatement(self, mock_migration):
-        """No false positive when every statement is defensive."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+        "DROP TABLE",
+    ),
+    silent(
+        "allows_all_safe_multistatement",
+        migrations.RunSQL(
             sql=[
                 "CREATE TABLE IF NOT EXISTS a (id INTEGER)",
                 "DROP TABLE IF EXISTS b",
             ],
             reverse_sql=migrations.RunSQL.noop,
-        )
-
-        assert rule.check(operation, mock_migration) is None
-
-    def test_handles_sql_list_with_params_tuples(self, mock_migration):
-        """A bare CREATE TABLE in (sql, params) tuple-list form is flagged."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
+        ),
+    ),
+    fires(
+        "handles_sql_list_with_params_tuples",
+        migrations.RunSQL(
             sql=[("CREATE TABLE a (id INTEGER)", None)],
             reverse_sql=migrations.RunSQL.noop,
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM036"
+        ),
+    ),
+]
 
 
-class TestTruncateInRunSQLRule:
-    """Tests for TruncateInRunSQLRule (SM048)."""
-
-    def test_flags_truncate(self, mock_migration):
-        """TRUNCATE in RunSQL is flagged."""
-        from django_safe_migrations.rules.run_sql import TruncateInRunSQLRule
-
-        rule = TruncateInRunSQLRule()
-        op = migrations.RunSQL(
-            "TRUNCATE TABLE users", reverse_sql=migrations.RunSQL.noop
-        )
-        issue = rule.check(op, mock_migration)
-        assert issue is not None
-        assert issue.rule_id == "SM048"
-
-    def test_ignores_non_truncate(self, mock_migration):
-        """Non-TRUNCATE SQL is not flagged."""
-        from django_safe_migrations.rules.run_sql import TruncateInRunSQLRule
-
-        rule = TruncateInRunSQLRule()
-        op = migrations.RunSQL("DELETE FROM users WHERE id = 1")
-        assert rule.check(op, mock_migration) is None
-
-    def test_ignores_truncate_in_comment(self, mock_migration):
-        """The word TRUNCATE inside a comment must not fire (anchored match)."""
-        from django_safe_migrations.rules.run_sql import TruncateInRunSQLRule
-
-        rule = TruncateInRunSQLRule()
-        op = migrations.RunSQL("-- we will TRUNCATE later\nSELECT 1")
-        assert rule.check(op, mock_migration) is None
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM036_CASES)
+def test_sm036(operation, expected, contains, ctx):
+    """SM036 (PreferIfExistsRule)."""
+    assert_case(PreferIfExistsRule, operation, expected, contains, ctx)
 
 
-class TestDropDatabaseInRunSQLRule:
-    """Tests for DropDatabaseInRunSQLRule (SM050)."""
-
-    def test_flags_drop_database(self, mock_migration):
-        """DROP DATABASE is flagged."""
-        from django_safe_migrations.rules.run_sql import DropDatabaseInRunSQLRule
-
-        rule = DropDatabaseInRunSQLRule()
-        op = migrations.RunSQL("DROP DATABASE production")
-        issue = rule.check(op, mock_migration)
-        assert issue is not None
-        assert issue.rule_id == "SM050"
-        assert issue.severity == Severity.ERROR
-
-    def test_flags_drop_schema(self, mock_migration):
-        """DROP SCHEMA is flagged."""
-        from django_safe_migrations.rules.run_sql import DropDatabaseInRunSQLRule
-
-        rule = DropDatabaseInRunSQLRule()
-        op = migrations.RunSQL("DROP SCHEMA legacy CASCADE")
-        assert rule.check(op, mock_migration) is not None
-
-    def test_ignores_drop_table(self, mock_migration):
-        """DROP TABLE is not this rule's concern."""
-        from django_safe_migrations.rules.run_sql import DropDatabaseInRunSQLRule
-
-        rule = DropDatabaseInRunSQLRule()
-        op = migrations.RunSQL("DROP TABLE temp", reverse_sql=migrations.RunSQL.noop)
-        assert rule.check(op, mock_migration) is None
+SM048_CASES = [
+    fires(
+        "flags_truncate",
+        migrations.RunSQL("TRUNCATE TABLE users", reverse_sql=migrations.RunSQL.noop),
+    ),
+    silent("ignores_non_truncate", migrations.RunSQL("DELETE FROM users WHERE id = 1")),
+    silent(
+        "ignores_truncate_in_comment",
+        migrations.RunSQL("-- we will TRUNCATE later\nSELECT 1"),
+    ),
+]
 
 
-class TestTransactionNestingInRunSQLRule:
-    """Tests for TransactionNestingInRunSQLRule (SM049)."""
-
-    def test_flags_begin_in_atomic(self, mock_migration):
-        """BEGIN inside an atomic migration is flagged."""
-        from django_safe_migrations.rules.run_sql import TransactionNestingInRunSQLRule
-
-        rule = TransactionNestingInRunSQLRule()
-        op = migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT")
-        issue = rule.check(op, mock_migration)
-        assert issue is not None
-        assert issue.rule_id == "SM049"
-
-    def test_allows_in_non_atomic_migration(self):
-        """Explicit transaction control is allowed when atomic=False."""
-        from django_safe_migrations.rules.run_sql import TransactionNestingInRunSQLRule
-
-        class NonAtomic:
-            app_label = "testapp"
-            name = "0001_test"
-            atomic = False
-
-        rule = TransactionNestingInRunSQLRule()
-        op = migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT")
-        assert rule.check(op, NonAtomic()) is None
-
-    def test_ignores_case_end(self, mock_migration):
-        """CASE ... END must not be mistaken for transaction control."""
-        from django_safe_migrations.rules.run_sql import TransactionNestingInRunSQLRule
-
-        rule = TransactionNestingInRunSQLRule()
-        op = migrations.RunSQL("UPDATE t SET y = CASE WHEN x THEN 1 ELSE 0 END")
-        assert rule.check(op, mock_migration) is None
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM048_CASES)
+def test_sm048(operation, expected, contains, ctx):
+    """SM048 (TruncateInRunSQLRule)."""
+    assert_case(TruncateInRunSQLRule, operation, expected, contains, ctx)
 
 
-class TestConstraintMissingNotValidRule:
-    """Tests for ConstraintMissingNotValidRule (SM047)."""
+SM050_CASES = [
+    fires("flags_drop_database", migrations.RunSQL("DROP DATABASE production")),
+    fires("flags_drop_schema", migrations.RunSQL("DROP SCHEMA legacy CASCADE")),
+    silent(
+        "ignores_drop_table",
+        migrations.RunSQL("DROP TABLE temp", reverse_sql=migrations.RunSQL.noop),
+    ),
+]
 
-    def test_flags_fk_without_not_valid(self, mock_migration):
-        """ADD CONSTRAINT ... FOREIGN KEY without NOT VALID is flagged."""
-        from django_safe_migrations.rules.run_sql import ConstraintMissingNotValidRule
 
-        rule = ConstraintMissingNotValidRule()
-        op = migrations.RunSQL(
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM050_CASES)
+def test_sm050(operation, expected, contains, ctx):
+    """SM050 (DropDatabaseInRunSQLRule)."""
+    assert_case(DropDatabaseInRunSQLRule, operation, expected, contains, ctx)
+
+
+SM049_CASES = [
+    fires(
+        "flags_begin_in_atomic", migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT")
+    ),
+    silent(
+        "ignores_case_end",
+        migrations.RunSQL("UPDATE t SET y = CASE WHEN x THEN 1 ELSE 0 END"),
+    ),
+    silent(
+        "allows_in_non_atomic_migration",
+        migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT"),
+        atomic=False,
+    ),
+]
+
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM049_CASES)
+def test_sm049(operation, expected, contains, ctx):
+    """SM049 (TransactionNestingInRunSQLRule)."""
+    assert_case(TransactionNestingInRunSQLRule, operation, expected, contains, ctx)
+
+
+SM047_CASES = [
+    fires(
+        "flags_fk_without_not_valid",
+        migrations.RunSQL(
             "ALTER TABLE orders ADD CONSTRAINT fk_u "
             "FOREIGN KEY (uid) REFERENCES users(id)"
-        )
-        issue = rule.check(op, mock_migration, db_vendor="postgresql")
-        assert issue is not None
-        assert issue.rule_id == "SM047"
-
-    def test_allows_with_not_valid(self, mock_migration):
-        """A NOT VALID constraint is the safe pattern and is not flagged."""
-        from django_safe_migrations.rules.run_sql import ConstraintMissingNotValidRule
-
-        rule = ConstraintMissingNotValidRule()
-        op = migrations.RunSQL(
+        ),
+        vendor="postgresql",
+    ),
+    silent(
+        "allows_with_not_valid",
+        migrations.RunSQL(
             "ALTER TABLE orders ADD CONSTRAINT c " "CHECK (total >= 0) NOT VALID"
-        )
-        assert rule.check(op, mock_migration, db_vendor="postgresql") is None
+        ),
+        vendor="postgresql",
+    ),
+    silent(
+        "ignores_unique_constraint",
+        migrations.RunSQL("ALTER TABLE orders ADD CONSTRAINT u UNIQUE (code)"),
+        vendor="postgresql",
+    ),
+]
 
-    def test_ignores_unique_constraint(self, mock_migration):
-        """A UNIQUE constraint is out of scope (no full validation scan)."""
-        from django_safe_migrations.rules.run_sql import ConstraintMissingNotValidRule
 
-        rule = ConstraintMissingNotValidRule()
-        op = migrations.RunSQL("ALTER TABLE orders ADD CONSTRAINT u UNIQUE (code)")
-        assert rule.check(op, mock_migration, db_vendor="postgresql") is None
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM047_CASES)
+def test_sm047(operation, expected, contains, ctx):
+    """SM047 (ConstraintMissingNotValidRule)."""
+    assert_case(ConstraintMissingNotValidRule, operation, expected, contains, ctx)
 
 
-class TestDirectModelImportInRunPythonRule:
-    """Tests for DirectModelImportInRunPythonRule (SM037)."""
+SM037_CASES = [
+    fires(
+        "flags_direct_model_import",
+        migrations.RunPython(forward, migrations.RunPython.noop),
+    ),
+    silent(
+        "allows_apps_get_model",
+        migrations.RunPython(forward_2, migrations.RunPython.noop),
+    ),
+]
 
-    def test_flags_direct_model_import(self, mock_migration):
-        """A RunPython function importing a model directly is flagged."""
-        from django_safe_migrations.rules.run_sql import (
-            DirectModelImportInRunPythonRule,
-        )
 
-        def forward(apps, schema_editor):
-            from myapp.models import User  # noqa: F401  (never executed)
-
-            User.objects.all().update(active=True)
-
-        rule = DirectModelImportInRunPythonRule()
-        op = migrations.RunPython(forward, migrations.RunPython.noop)
-        issue = rule.check(op, mock_migration)
-        assert issue is not None
-        assert issue.rule_id == "SM037"
-
-    def test_allows_apps_get_model(self, mock_migration):
-        """A RunPython function using apps.get_model is not flagged."""
-        from django_safe_migrations.rules.run_sql import (
-            DirectModelImportInRunPythonRule,
-        )
-
-        def forward(apps, schema_editor):
-            user = apps.get_model("myapp", "User")
-            user.objects.all().update(active=True)
-
-        rule = DirectModelImportInRunPythonRule()
-        op = migrations.RunPython(forward, migrations.RunPython.noop)
-        assert rule.check(op, mock_migration) is None
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM037_CASES)
+def test_sm037(operation, expected, contains, ctx):
+    """SM037 (DirectModelImportInRunPythonRule)."""
+    assert_case(DirectModelImportInRunPythonRule, operation, expected, contains, ctx)
