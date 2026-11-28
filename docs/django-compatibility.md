@@ -6,28 +6,30 @@ Django Safe Migrations supports a wide range of Django and Python versions. This
 
 ### Version Matrix
 
-| Python | Django 3.2 | Django 4.2 | Django 5.0 | Django 5.1 | Django 6.0 |
-| ------ | ---------- | ---------- | ---------- | ---------- | ---------- |
-| 3.9    | Yes        | Yes        | No         | No         | No         |
-| 3.10   | Yes        | Yes        | Yes        | Yes        | No         |
-| 3.11   | Yes        | Yes        | Yes        | Yes        | No         |
-| 3.12   | No         | Yes        | Yes        | Yes        | Yes        |
-| 3.13   | No         | Yes        | Yes        | Yes        | Yes        |
-| 3.14   | No         | No         | No         | No         | Yes        |
+| Python | Django 3.2 | Django 4.2 | Django 5.0 | Django 5.1 | Django 5.2 | Django 6.0 | Django 6.1 |
+| ------ | ---------- | ---------- | ---------- | ---------- | ---------- | ---------- | ---------- |
+| 3.9    | Yes        | Yes        | No         | No         | No         | No         | No         |
+| 3.10   | Yes        | Yes        | Yes        | Yes        | Yes        | No         | No         |
+| 3.11   | Yes        | Yes        | Yes        | Yes        | Yes        | No         | No         |
+| 3.12   | No         | Yes        | Yes        | Yes        | Yes        | Yes        | Yes        |
+| 3.13   | No         | Yes        | Yes        | Yes        | Yes        | Yes        | Yes        |
+| 3.14   | No         | No         | No         | No         | Yes        | Yes        | Yes        |
+| 3.15   | No         | No         | No         | No         | No         | No         | Yes        |
 
 **Notes:**
 
 - Django 3.2 is the minimum supported version (LTS)
 - Django 5.0+ requires Python 3.10+
 - Django 6.0+ requires Python 3.12+
+- Python 3.15 is tested on Django 6.1 only
 - Python 3.9 support will be dropped when Django 3.2 reaches end-of-life
 
 ### Official Support Policy
 
 We follow Django's [supported versions policy](https://www.djangoproject.com/download/#supported-versions):
 
-- All current LTS releases (Django 3.2, 4.2)
-- All current feature releases (Django 5.x, 6.x)
+- Every release Django still supports (5.2 LTS, 6.0, 6.1)
+- Older releases back to Django 3.2, for projects that have not upgraded yet
 - We test against the latest patch version of each minor release
 
 ## Known API Changes
@@ -100,7 +102,7 @@ strategy:
   fail-fast: false
   matrix:
     python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
-    django-version: ["3.2", "4.2", "5.0", "5.1", "6.0"]
+    django-version: ["3.2", "4.2", "5.0", "5.1", "5.2", "6.0", "6.1"]
     exclude:
       # Django 5.0+ requires Python 3.10+
       - python-version: "3.9"

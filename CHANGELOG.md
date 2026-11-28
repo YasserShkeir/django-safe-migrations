@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Django 5.2, Django 6.1 and Python 3.15** are now tested in CI and listed
+  as supported. Django 5.2, the current LTS, was missing from both.
 - **Migration-level suppression (`safe-migrations: ignore-migration ...`).**
   Suppresses a rule for a whole migration file, complementing the existing
   per-operation `ignore` directive. Opt-in and default-off; unknown rule IDs
