@@ -80,38 +80,17 @@ class TestLoadExtraRules:
             # Should skip str since it's not a BaseRule
             assert result == []
 
-    def test_caches_results(self):
-        """Test that results are cached."""
+    def test_caches_results_until_cleared(self):
+        """Results are cached; clear_extra_rules_cache() forces a reload."""
         with patch("django_safe_migrations.conf.get_extra_rules") as mock_get:
             mock_get.return_value = []
 
-            # First call
             _load_extra_rules()
-            # Second call
             _load_extra_rules()
-
-            # Should only call get_extra_rules once due to caching
             assert mock_get.call_count == 1
 
-
-class TestClearExtraRulesCache:
-    """Tests for clear_extra_rules_cache function."""
-
-    def test_clears_cache(self):
-        """Test that cache is cleared."""
-        with patch("django_safe_migrations.conf.get_extra_rules") as mock_get:
-            mock_get.return_value = []
-
-            # First call - populates cache
-            _load_extra_rules()
-
-            # Clear cache
             clear_extra_rules_cache()
-
-            # Second call - should call get_extra_rules again
             _load_extra_rules()
-
-            # Should have called twice now
             assert mock_get.call_count == 2
 
 

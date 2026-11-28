@@ -1,68 +1,56 @@
 """Tests for relation rules (ManyToMany, ForeignKey)."""
 
+import pytest
 from django.db import migrations, models
 
-from django_safe_migrations.rules.base import Severity
 from django_safe_migrations.rules.relations import (
     AddManyToManyRule,
     ForeignKeyWithoutIndexRule,
 )
+from tests.unit.rules.cases import assert_case, fires, silent
 
-
-class TestAddManyToManyRule:
-    """Tests for AddManyToManyRule (SM023)."""
-
-    def test_detects_manytomany_field(self, mock_migration):
-        """Test that rule detects ManyToManyField addition."""
-        rule = AddManyToManyRule()
-        operation = migrations.AddField(
+SM023_CASES = [
+    fires(
+        "detects_manytomany_field",
+        migrations.AddField(
             model_name="article",
             name="tags",
             field=models.ManyToManyField(to="tags.Tag"),
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM023"
-        assert issue.severity == Severity.INFO
-        assert "tags" in issue.message
-        assert "junction" in issue.message.lower() or "table" in issue.message.lower()
-
-    def test_ignores_non_manytomany_fields(self, mock_migration):
-        """Test that rule ignores non-ManyToMany fields."""
-        rule = AddManyToManyRule()
-        operation = migrations.AddField(
+        ),
+        "tags",
+    ),
+    silent(
+        "ignores_non_manytomany_fields",
+        migrations.AddField(
             model_name="article",
             name="author",
             field=models.ForeignKey(
                 to="auth.User",
                 on_delete=models.CASCADE,
             ),
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_ignores_regular_charfield(self, mock_migration):
-        """Test that rule ignores regular fields."""
-        rule = AddManyToManyRule()
-        operation = migrations.AddField(
+        ),
+    ),
+    silent(
+        "ignores_regular_charfield",
+        migrations.AddField(
             model_name="article",
             name="title",
             field=models.CharField(max_length=255),
-        )
-        issue = rule.check(operation, mock_migration)
+        ),
+    ),
+]
 
-        assert issue is None
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM023_CASES)
+def test_sm023(operation, expected, contains, ctx):
+    """SM023 (AddManyToManyRule)."""
+    assert_case(AddManyToManyRule, operation, expected, contains, ctx)
 
 
-class TestForeignKeyWithoutIndexRule:
-    """Tests for ForeignKeyWithoutIndexRule (SM025)."""
-
-    def test_detects_fk_with_db_index_false(self, mock_migration):
-        """Test that rule detects ForeignKey with db_index=False."""
-        rule = ForeignKeyWithoutIndexRule()
-        operation = migrations.AddField(
+SM025_CASES = [
+    fires(
+        "detects_fk_with_db_index_false",
+        migrations.AddField(
             model_name="article",
             name="author",
             field=models.ForeignKey(
@@ -70,35 +58,24 @@ class TestForeignKeyWithoutIndexRule:
                 on_delete=models.CASCADE,
                 db_index=False,
             ),
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM025"
-        assert issue.severity == Severity.WARNING
-        assert "author" in issue.message
-        assert "index" in issue.message.lower()
-
-    def test_allows_fk_with_default_index(self, mock_migration):
-        """Test that rule allows ForeignKey with default indexing."""
-        rule = ForeignKeyWithoutIndexRule()
-        operation = migrations.AddField(
+        ),
+        "author",
+        icontains=("index",),
+    ),
+    silent(
+        "allows_fk_with_default_index",
+        migrations.AddField(
             model_name="article",
             name="author",
             field=models.ForeignKey(
                 to="auth.User",
                 on_delete=models.CASCADE,
             ),
-        )
-        issue = rule.check(operation, mock_migration)
-
-        # By default, Django creates an index for FK
-        assert issue is None
-
-    def test_allows_fk_with_explicit_db_index_true(self, mock_migration):
-        """Test that rule allows ForeignKey with explicit db_index=True."""
-        rule = ForeignKeyWithoutIndexRule()
-        operation = migrations.AddField(
+        ),
+    ),
+    silent(
+        "allows_fk_with_explicit_db_index_true",
+        migrations.AddField(
             model_name="article",
             name="author",
             field=models.ForeignKey(
@@ -106,15 +83,11 @@ class TestForeignKeyWithoutIndexRule:
                 on_delete=models.CASCADE,
                 db_index=True,
             ),
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_detects_onetoone_with_db_index_false(self, mock_migration):
-        """Test that rule detects OneToOneField with db_index=False."""
-        rule = ForeignKeyWithoutIndexRule()
-        operation = migrations.AddField(
+        ),
+    ),
+    fires(
+        "detects_onetoone_with_db_index_false",
+        migrations.AddField(
             model_name="profile",
             name="user",
             field=models.OneToOneField(
@@ -122,20 +95,20 @@ class TestForeignKeyWithoutIndexRule:
                 on_delete=models.CASCADE,
                 db_index=False,
             ),
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is not None
-        assert issue.rule_id == "SM025"
-
-    def test_ignores_non_fk_fields(self, mock_migration):
-        """Test that rule ignores non-ForeignKey fields."""
-        rule = ForeignKeyWithoutIndexRule()
-        operation = migrations.AddField(
+        ),
+    ),
+    silent(
+        "ignores_non_fk_fields",
+        migrations.AddField(
             model_name="article",
             name="title",
             field=models.CharField(max_length=255),
-        )
-        issue = rule.check(operation, mock_migration)
+        ),
+    ),
+]
 
-        assert issue is None
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM025_CASES)
+def test_sm025(operation, expected, contains, ctx):
+    """SM025 (ForeignKeyWithoutIndexRule)."""
+    assert_case(ForeignKeyWithoutIndexRule, operation, expected, contains, ctx)

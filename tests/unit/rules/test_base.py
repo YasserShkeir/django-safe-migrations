@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+import pytest
+
 from django_safe_migrations.rules.base import BaseRule, Issue, Severity
 
 
@@ -18,27 +20,18 @@ class _NoopRule(BaseRule):
         return None
 
 
-class TestAppliesToDjango:
-    """Tests for the django_min_version gate."""
+@pytest.mark.parametrize(
+    "min_version,applies",
+    [
+        pytest.param(None, True, id="no_gate_applies_everywhere"),
+        pytest.param((3, 2), True, id="past_version_applies"),
+        pytest.param((99, 0), False, id="future_version_does_not_apply"),
+    ],
+)
+def test_applies_to_django(min_version, applies):
+    """The django_min_version gate."""
 
-    def test_default_applies_to_all_versions(self):
-        """A rule with no django_min_version applies everywhere."""
-        rule = _NoopRule()
-        assert rule.django_min_version is None
-        assert rule.applies_to_django() is True
+    class Rule(_NoopRule):
+        django_min_version = min_version
 
-    def test_future_version_does_not_apply(self):
-        """A rule requiring a newer Django than installed is skipped."""
-
-        class FutureRule(_NoopRule):
-            django_min_version = (99, 0)
-
-        assert FutureRule().applies_to_django() is False
-
-    def test_past_version_applies(self):
-        """A rule requiring an old Django applies on any supported version."""
-
-        class OldRule(_NoopRule):
-            django_min_version = (3, 2)
-
-        assert OldRule().applies_to_django() is True
+    assert Rule().applies_to_django() is applies
