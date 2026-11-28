@@ -152,48 +152,57 @@ Output format:
 
 ```json
 {
+  "total": 1,
   "issues": [
     {
       "rule_id": "SM001",
       "severity": "error",
       "operation": "AddField(user.email)",
-      "message": "Adding NOT NULL field 'email' without a default",
-      "suggestion": "Add as nullable first, backfill, then add NOT NULL",
-      "file_path": "myapp/migrations/0002_add_email.py",
+      "message": "Adding NOT NULL field 'email' to 'user' without a default value will lock the table",
+      "suggestion": "Safe pattern for adding NOT NULL field:\n\n1. Migration 1 - Add field as nullable: ...",
+      "file_path": "/home/me/project/myapp/migrations/0002_add_email.py",
       "line_number": 15,
       "app_label": "myapp",
-      "migration_name": "0002_add_email"
+      "migration_name": "0002_add_email",
+      "operation_index": 0
     }
   ],
   "summary": {
-    "total": 1,
     "errors": 1,
     "warnings": 0,
-    "info": 0
+    "info": 0,
+    "by_rule": {"SM001": 1},
+    "by_app": {"myapp": 1}
   }
 }
 ```
 
-### GithubReporter
+### GitHubReporter
 
 Outputs GitHub Actions workflow commands for inline PR annotations.
 
 ```python
 from django_safe_migrations import MigrationAnalyzer
-from django_safe_migrations.reporters import GithubReporter
+from django_safe_migrations.reporters import GitHubReporter
 
 analyzer = MigrationAnalyzer()
 issues = analyzer.analyze_all()
 
-reporter = GithubReporter()
+reporter = GitHubReporter()
 reporter.report(issues)
 ```
 
 Output format:
 
+```text
+::group::Migration Safety Check (1 issues)
+::error file=/home/me/project/myapp/migrations/0002_add_email.py,line=15,title=[SM001] AddField(user.email)::Adding NOT NULL field 'email' to 'user' without a default value will lock the table
+::endgroup::
+::error::Migration check failed: 1 error(s), 0 warning(s)
 ```
-::error file=myapp/migrations/0002_add_email.py,line=15::[SM001] Adding NOT NULL field 'email' without a default
-```
+
+The rule ID and operation go in the annotation `title`; the message is the
+annotation body. `file` is the path Django reports for the migration module.
 
 ### GitLabReporter
 

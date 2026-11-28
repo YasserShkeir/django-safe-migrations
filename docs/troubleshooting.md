@@ -297,7 +297,7 @@ Error: Could not configure Django. Please set DJANGO_SETTINGS_MODULE environment
 
 ```bash
 export DJANGO_SETTINGS_MODULE=myproject.settings
-python -m django_safe_migrations myapp
+check-migrations myapp
 ```
 
 Or use `manage.py`:

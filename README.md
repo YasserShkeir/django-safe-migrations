@@ -255,6 +255,8 @@ repos:
 | `--interactive`            | Interactively review each issue                                     |
 | `--verbose`                | Show progress information during analysis                           |
 | `--watch`                  | Watch migration files and re-run on changes                         |
+| `--database-vendor VENDOR` | Lint for `postgresql`/`mysql`/`sqlite`/`mariadb` (no DB needed)     |
+| `--warnings-as-errors IDS` | Comma-separated rule IDs whose warnings fail the run (exit 1)       |
 | `--list-rules`             | List all available rules and exit                                   |
 
 ### Programmatic Usage

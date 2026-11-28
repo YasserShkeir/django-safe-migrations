@@ -349,19 +349,16 @@ Releases are managed by maintainers. The process:
 
 2. Update `CHANGELOG.md`
 
-3. Create a git tag:
+3. Create and push a git tag:
 
    ```bash
    git tag -a v0.X.X -m "Release v0.X.X"
    git push origin v0.X.X
    ```
 
-4. Build and upload to PyPI:
-
-   ```bash
-   python -m build
-   twine upload dist/*
-   ```
+   Pushing the tag runs `.github/workflows/publish.yml`, which checks that the
+   tag matches `__version__`, runs the tests, builds the package and publishes
+   it to PyPI through trusted publishing. Do not upload from a local machine.
 
 ## Getting Help
 

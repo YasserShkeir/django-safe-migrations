@@ -981,7 +981,7 @@ class TestCategoryConfiguration:
     def test_disabled_category_excludes_rules(self):
         """Test DISABLED_CATEGORIES excludes rules in that category.
 
-        The 'destructive' category includes SM002, SM003, SM006, SM013, SM014.
+        The 'destructive' category includes SM002, SM003, SM009, SM048, SM050.
         """
         out = StringIO()
         with pytest.raises(SystemExit):

@@ -53,14 +53,16 @@ This document describes the high-level architecture of django-safe-migrations.
 
 #### CLI Module (`cli.py`)
 
-Standalone command-line interface that can run without Django's manage.py:
+Standalone command-line interface that can run without Django's manage.py. It
+is installed as the `check-migrations` console script and is the entry point of
+the shipped pre-commit hook:
 
 ```bash
-python -m django_safe_migrations myapp --format=json
+DJANGO_SETTINGS_MODULE=myproject.settings check-migrations myapp --format=json
 ```
 
 - Parses command-line arguments
-- Configures Django settings
+- Configures Django from `DJANGO_SETTINGS_MODULE`
 - Invokes MigrationAnalyzer
 - Formats and outputs results
 
@@ -75,6 +77,14 @@ python manage.py check_migrations myapp
 - Integrates with Django's command framework
 - Uses Django's output styling
 - Supports all Django command options
+
+Installing the app also adds two hooks into Django itself:
+
+- `management/commands/makemigrations.py` overrides `makemigrations` so newly
+  generated migrations are linted (warn-only by default; `--lint-strict` to fail,
+  `--no-lint` to skip).
+- `checks.py` registers an opt-in system check (`BLOCK_UNSAFE`) that reports
+  ERROR-level migration issues as Django system-check errors.
 
 #### Python API (`analyzer.py`)
 
@@ -97,20 +107,36 @@ class MigrationAnalyzer:
         self,
         rules: list[BaseRule] | None = None,
         db_vendor: str | None = None,
-        disabled_rules: set[str] | None = None,
+        disabled_rules: list[str] | None = None,
         verbose: bool = False,
+        cache: MigrationCache | None = None,
+        check_reverse: bool = False,
     ):
         ...
 
-    def analyze_all(self) -> list[Issue]:
+    def analyze_all(self, exclude_apps: list[str] | None = None) -> list[Issue]:
         """Analyze all migrations in the project."""
         ...
 
-    def analyze_app(self, app_label: str) -> list[Issue]:
+    def analyze_app(self, app_label: str, loader=None) -> list[Issue]:
         """Analyze migrations for a specific app."""
         ...
 
-    def analyze_migration(self, migration) -> list[Issue]:
+    def analyze_new_migrations(
+        self,
+        app_label: str | None = None,
+        exclude_apps: list[str] | None = None,
+    ) -> list[Issue]:
+        """Analyze only unapplied migrations."""
+        ...
+
+    def analyze_migration(
+        self,
+        migration,
+        app_label: str | None = None,
+        migration_name: str | None = None,
+        loader=None,
+    ) -> list[Issue]:
         """Analyze a single migration."""
         ...
 ```
@@ -120,8 +146,9 @@ class MigrationAnalyzer:
 1. Load migrations using Django's `MigrationLoader`
 2. Filter apps based on configuration
 3. Iterate through each migration's operations
-4. Apply enabled rules to each operation
-5. Check for suppression comments
+4. Skip rules silenced by a suppression comment (they are not run)
+5. Apply the remaining enabled rules to each operation, then run the
+   migration-level rules (`check_migration`) once per migration
 6. Collect and return issues
 
 ### Rules System (`rules/`)
@@ -136,6 +163,7 @@ class BaseRule(ABC):
     severity: Severity     # ERROR, WARNING, INFO
     description: str       # Human-readable description
     db_vendors: list[str]  # Empty = all vendors
+    django_min_version: tuple[int, ...] | None  # None = any Django version
 
     @abstractmethod
     def check(
@@ -147,12 +175,20 @@ class BaseRule(ABC):
         """Check an operation for issues."""
         ...
 
+    def check_migration(self, migration: Migration) -> list[Issue]:
+        """Optional whole-migration check, run once per migration."""
+        ...
+
     def get_suggestion(self, operation: Operation) -> str | None:
         """Return fix suggestion."""
         ...
 
     def applies_to_db(self, db_vendor: str) -> bool:
         """Check if rule applies to database."""
+        ...
+
+    def applies_to_django(self) -> bool:
+        """Check if rule applies to the installed Django version."""
         ...
 
     def create_issue(self, operation, migration, message, **kwargs) -> Issue:
@@ -176,6 +212,7 @@ class Issue:
     line_number: int | None = None
     app_label: str | None = None
     migration_name: str | None = None
+    operation_index: int | None = None
 ```
 
 #### Rule Organization
@@ -184,17 +221,19 @@ Rules are organized by the operation type they check:
 
 ```
 rules/
-├── __init__.py        # Rule registry, get_all_rules()
-├── base.py            # BaseRule, Issue, Severity
-├── add_field.py       # SM001, SM022, SM028, SM031-SM034
-├── remove_field.py    # SM002, SM003
-├── alter_field.py     # SM004-SM006, SM013-SM014, SM020-SM021, SM029
-├── run_sql.py         # SM007-SM008, SM012, SM016, SM024, SM026, SM035-SM036
-├── add_index.py       # SM010-SM011, SM018, SM030
-├── constraints.py     # SM009, SM015, SM017
-├── naming.py          # SM019
-├── relations.py       # SM023, SM025
-└── graph.py           # SM027 (migration graph checks)
+├── __init__.py              # Rule registry, get_all_rules()
+├── base.py                  # BaseRule, Issue, Severity
+├── add_field.py             # SM001, SM022, SM028, SM031-SM034, SM040, SM041
+├── remove_field.py          # SM002, SM003
+├── alter_field.py           # SM004-SM006, SM013, SM014, SM020, SM021, SM029, SM042
+├── run_sql.py               # SM007, SM008, SM012, SM016, SM024, SM026,
+│                            # SM035-SM037, SM047-SM050
+├── add_index.py             # SM010, SM011, SM018, SM030
+├── constraints.py           # SM009, SM015, SM017, SM056
+├── naming.py                # SM019
+├── relations.py             # SM023, SM025
+├── migration_structure.py   # SM038, SM054 (migration-level rules)
+└── graph.py                 # SM027 (migration graph checks)
 ```
 
 #### Rule Registry (`rules/__init__.py`)
@@ -284,21 +323,27 @@ class GitLabReporter:
 
 ### Suppression System (`suppression.py`)
 
-Handles inline suppression comments:
+Handles inline suppression comments (`ignore` for one operation,
+`ignore-migration` for a whole file). The analyzer reads each migration's
+directives once, then asks which directive, if any, covers a rule at an
+operation; covered rules are skipped and recorded for the stderr report:
 
 ```python
-def is_operation_suppressed(
-    file_path: str,
-    operation_line: int,
-    rule_id: str,
-    suppressions: dict[int, Suppression] | None = None,
-) -> bool:
-    """Check if operation is suppressed for a rule."""
+def get_suppressions_for_migration(migration) -> dict[int, Suppression]:
+    """Map line number -> directive, from real comments in the file."""
     ...
 
-def parse_suppression_comment(line: str, line_number: int) -> Suppression | None:
-    """Parse rule IDs from a suppression comment."""
-    # Recognizes: # safe-migrations: ignore SM001, SM002
+def find_suppression(
+    rule_id: str,
+    suppressions: dict[int, Suppression],
+    file_path: str | None = None,
+    operation_line: int | None = None,
+) -> Suppression | None:
+    """Return the directive that silences rule_id here, if any."""
+    ...
+
+def format_suppression_report(records) -> str:
+    """Render the 'Suppressed N check(s)' block printed on stderr."""
     ...
 ```
 
@@ -336,11 +381,13 @@ def parse_suppression_comment(line: str, line_number: int) -> Suppression | None
    ├─► For each operation:
    │   │
    │   ├─► Check suppression comments
-   │   │   - Skip if suppressed
+   │   │   - Skip (do not run) suppressed rules
    │   │
-   │   └─► Apply each rule:
+   │   └─► Apply each remaining rule:
    │       - rule.check(operation, migration)
    │       - Collect Issue if returned
+   │
+   ├─► Run migration-level rules (check_migration) once
    │
    ▼
 6. Baseline Filtering (optional)
@@ -362,7 +409,9 @@ def parse_suppression_comment(line: str, line_number: int) -> Suppression | None
    │
    ▼
 10. Exit
-    - Exit code 1 if any ERROR severity
+    - Exit code 1 if any ERROR, any WARNING listed in WARNINGS_AS_ERRORS,
+      or any WARNING with --fail-on-warning
+    - Exit code 2 for usage errors (e.g. a bad --diff ref)
     - Exit code 0 otherwise
 ```
 
@@ -453,6 +502,11 @@ django-safe-migrations is **single-threaded**:
 
 - psycopg2/psycopg2-binary (PostgreSQL support)
 - mysqlclient (MySQL support)
+- watchdog (`--watch`)
+- tomli on Python < 3.11 (`[tool.django_safe_migrations]` in pyproject.toml)
+
+No database connection is needed for analysis: `--database-vendor` (or
+`DATABASE_VENDOR`) selects the vendor-specific rules.
 
 ## File Structure
 
@@ -460,9 +514,10 @@ django-safe-migrations is **single-threaded**:
 django_safe_migrations/
 ├── __init__.py              # Package exports, version
 ├── analyzer.py              # Core MigrationAnalyzer
-├── apps.py                  # Django AppConfig
+├── apps.py                  # Django AppConfig (registers the system check)
 ├── baseline.py              # Baseline support for suppressing known issues
 ├── cache.py                 # Opt-in result cache (dependency-aware, fingerprinted)
+├── checks.py                # Opt-in BLOCK_UNSAFE system check
 ├── classify.py              # Deployment-phase classification (--classify-phase)
 ├── cli.py                   # Standalone CLI
 ├── conf.py                  # Configuration handling
@@ -474,7 +529,8 @@ django_safe_migrations/
 ├── watch.py                 # File watcher for continuous analysis (requires watchdog)
 ├── management/
 │   └── commands/
-│       └── check_migrations.py  # Django command
+│       ├── check_migrations.py  # Django command
+│       └── makemigrations.py    # makemigrations override that lints new files
 ├── reporters/
 │   ├── __init__.py          # Reporter registry
 │   ├── base.py              # BaseReporter
@@ -495,6 +551,7 @@ django_safe_migrations/
     ├── constraints.py       # Constraint rules
     ├── naming.py            # Naming convention rules
     ├── relations.py         # Relation rules
+    ├── migration_structure.py  # Whole-migration rules
     └── graph.py             # Migration graph rules
 ```
 
@@ -502,4 +559,4 @@ django_safe_migrations/
 
 - [Custom Rules](custom-rules.md) - Writing custom rules
 - [Configuration](configuration.md) - Configuration options
-- [Contributing](../CONTRIBUTING.md) - Development guide
+- [Contributing](https://github.com/YasserShkeir/django-safe-migrations/blob/main/CONTRIBUTING.md) - Development guide
