@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from io import StringIO
 
+import pytest
 from django.db import migrations, models
 
 from django_safe_migrations.classify import (
@@ -21,103 +22,96 @@ class _FakeMigration:
         self.operations = operations
 
 
-class TestClassifyOperation:
-    """Per-operation category classification."""
-
-    def test_add_field_is_expand(self):
-        """An AddField is an additive (expand) operation."""
-        op = migrations.AddField("Order", "total", models.IntegerField(default=0))
-        assert classify_operation(op) == "expand"
-
-    def test_create_model_is_expand(self):
-        """A CreateModel is additive."""
-        op = migrations.CreateModel(
-            "Invoice", fields=[("id", models.AutoField(primary_key=True))]
-        )
-        assert classify_operation(op) == "expand"
-
-    def test_remove_field_is_contract(self):
-        """A RemoveField requires the old code to be gone first (contract)."""
-        assert (
-            classify_operation(migrations.RemoveField("Order", "total")) == "contract"
-        )
-
-    def test_rename_field_is_contract(self):
-        """A RenameField is an in-place change needing coordination."""
-        op = migrations.RenameField("Order", "total", "grand_total")
-        assert classify_operation(op) == "contract"
-
-    def test_alter_field_is_contract(self):
-        """An AlterField is treated conservatively as contract."""
-        op = migrations.AlterField("Order", "total", models.BigIntegerField())
-        assert classify_operation(op) == "contract"
-
-    def test_run_python_is_data(self):
-        """A RunPython operation is a data operation."""
-        assert classify_operation(migrations.RunPython(migrations.RunPython.noop)) == (
-            "data"
-        )
-
-    def test_alter_model_options_is_neutral(self):
-        """Python-only model option changes do not affect the phase."""
-        op = migrations.AlterModelOptions("Order", options={"ordering": ["id"]})
-        assert classify_operation(op) is None
+def _add(name="a"):
+    return migrations.AddField("Order", name, models.IntegerField(default=0))
 
 
-class TestClassifyMigration:
-    """Whole-migration aggregation."""
+@pytest.mark.parametrize(
+    "operation,category",
+    [
+        pytest.param(_add("total"), "expand", id="add_field"),
+        pytest.param(
+            migrations.CreateModel(
+                "Invoice", fields=[("id", models.AutoField(primary_key=True))]
+            ),
+            "expand",
+            id="create_model",
+        ),
+        pytest.param(
+            migrations.RemoveField("Order", "total"), "contract", id="remove_field"
+        ),
+        pytest.param(
+            migrations.RenameField("Order", "total", "grand_total"),
+            "contract",
+            id="rename_field",
+        ),
+        # AlterField is treated conservatively as contract.
+        pytest.param(
+            migrations.AlterField("Order", "total", models.BigIntegerField()),
+            "contract",
+            id="alter_field",
+        ),
+        pytest.param(
+            migrations.RunPython(migrations.RunPython.noop), "data", id="run_python"
+        ),
+        # Python-only option changes do not affect the phase.
+        pytest.param(
+            migrations.AlterModelOptions("Order", options={"ordering": ["id"]}),
+            None,
+            id="alter_model_options",
+        ),
+    ],
+)
+def test_classify_operation(operation, category):
+    assert classify_operation(operation) == category
 
-    def test_only_expand(self):
-        """A migration with only additive ops is EXPAND."""
-        mig = _FakeMigration(
+
+@pytest.mark.parametrize(
+    "operations,phase",
+    [
+        pytest.param(
             [
-                migrations.AddField("Order", "a", models.IntegerField(default=0)),
-                migrations.AddIndex(
-                    "Order", models.Index(fields=["a"], name="order_a_idx")
-                ),
-            ]
-        )
-        phase, counts = classify_migration(mig)
-        assert phase is Phase.EXPAND
-        assert counts["expand"] == 2
-
-    def test_only_contract(self):
-        """A migration with only removals is CONTRACT."""
-        mig = _FakeMigration([migrations.RemoveField("Order", "a")])
-        assert classify_migration(mig)[0] is Phase.CONTRACT
-
-    def test_only_data(self):
-        """A data-only migration is DATA."""
-        mig = _FakeMigration([migrations.RunPython(migrations.RunPython.noop)])
-        assert classify_migration(mig)[0] is Phase.DATA
-
-    def test_mixed(self):
-        """Combining expand and contract yields MIXED."""
-        mig = _FakeMigration(
-            [
-                migrations.AddField("Order", "a", models.IntegerField(default=0)),
-                migrations.RemoveField("Order", "b"),
-            ]
-        )
-        assert classify_migration(mig)[0] is Phase.MIXED
-
-    def test_empty(self):
-        """A migration with only neutral ops is EMPTY."""
-        mig = _FakeMigration(
-            [migrations.AlterModelOptions("Order", options={"ordering": ["id"]})]
-        )
-        assert classify_migration(mig)[0] is Phase.EMPTY
-
-    def test_recurses_into_separate_database_and_state(self):
-        """database_operations inside SeparateDatabaseAndState are counted."""
-        mig = _FakeMigration(
+                _add(),
+                migrations.AddIndex("Order", models.Index(fields=["a"], name="ix")),
+            ],
+            Phase.EXPAND,
+            id="only_expand",
+        ),
+        pytest.param(
+            [migrations.RemoveField("Order", "a")], Phase.CONTRACT, id="only_contract"
+        ),
+        pytest.param(
+            [migrations.RunPython(migrations.RunPython.noop)],
+            Phase.DATA,
+            id="only_data",
+        ),
+        pytest.param(
+            [_add(), migrations.RemoveField("Order", "b")], Phase.MIXED, id="mixed"
+        ),
+        pytest.param(
+            [migrations.AlterModelOptions("Order", options={"ordering": ["id"]})],
+            Phase.EMPTY,
+            id="empty",
+        ),
+        # database_operations inside SeparateDatabaseAndState are counted.
+        pytest.param(
             [
                 migrations.SeparateDatabaseAndState(
                     database_operations=[migrations.RemoveField("Order", "a")]
                 )
-            ]
-        )
-        assert classify_migration(mig)[0] is Phase.CONTRACT
+            ],
+            Phase.CONTRACT,
+            id="separate_database_and_state",
+        ),
+    ],
+)
+def test_classify_migration(operations, phase):
+    assert classify_migration(_FakeMigration(operations))[0] is phase
+
+
+def test_classify_migration_counts():
+    mig = _FakeMigration([_add(), _add("b"), migrations.RemoveField("Order", "c")])
+    assert classify_migration(mig)[1]["expand"] == 2
 
 
 class TestClassifyAll:

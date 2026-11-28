@@ -46,98 +46,56 @@ def sample_issues():
     ]
 
 
-class TestReviewIssuesInteractively:
-    """Tests for review_issues_interactively."""
+def test_no_issues_no_prompt():
+    with patch("builtins.input", side_effect=AssertionError("prompted")):
+        assert review_issues_interactively([]) == []
 
-    def test_empty_issues(self):
-        """Test that empty issues returns empty list without prompting."""
-        result = review_issues_interactively([])
-        assert result == []
 
-    def test_keep_all(self, sample_issues):
-        """Test keeping all issues via 'k' input."""
-        with patch("builtins.input", side_effect=["k", "k", "k"]):
-            result = review_issues_interactively(sample_issues)
+# (keystrokes, kept rule ids, text expected on stderr). An exception in the
+# keystrokes is raised by input().
+REVIEWS = [
+    pytest.param(["k", "k", "k"], ["SM001", "SM002", "SM010"], None, id="keep_all"),
+    pytest.param(["s", "s", "s"], [], None, id="skip_all"),
+    # Skipping an issue that has a location prints the ignore-comment tip.
+    pytest.param(["k", "s", "k"], ["SM001", "SM010"], None, id="keep_some"),
+    pytest.param(
+        ["s", "k", "k"], ["SM002", "SM010"], "ignore SM001", id="skip_shows_tip"
+    ),
+    # Quit keeps the current and remaining issues.
+    pytest.param(["s", "q"], ["SM002", "SM010"], None, id="quit"),
+    pytest.param(
+        ["f", "k", "k", "k"],
+        ["SM001", "SM002", "SM010"],
+        "Use nullable field first",
+        id="fix_suggestion_then_keep",
+    ),
+    pytest.param(
+        ["k", "f", "k", "k"],
+        ["SM001", "SM002", "SM010"],
+        "No suggestion available",
+        id="fix_without_suggestion",
+    ),
+    pytest.param(
+        ["x", "k", "k", "k"],
+        ["SM001", "SM002", "SM010"],
+        "Invalid choice",
+        id="invalid_choice_reprompts",
+    ),
+    pytest.param(
+        ["k", EOFError], ["SM001", "SM002", "SM010"], "Keeping remaining", id="eof"
+    ),
+    pytest.param(
+        ["s", KeyboardInterrupt], ["SM002", "SM010"], "Keeping remaining", id="ctrl_c"
+    ),
+    pytest.param(["K", "S", "K"], ["SM001", "SM010"], None, id="case_insensitive"),
+    pytest.param(["  k  ", " s ", " k "], ["SM001", "SM010"], None, id="whitespace"),
+]
 
-        assert len(result) == 3
-        assert result == sample_issues
 
-    def test_skip_all(self, sample_issues):
-        """Test skipping all issues via 's' input."""
-        with patch("builtins.input", side_effect=["s", "s", "s"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert result == []
-
-    def test_keep_some_skip_some(self, sample_issues):
-        """Test keeping some and skipping others."""
-        with patch("builtins.input", side_effect=["k", "s", "k"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 2
-        assert result[0].rule_id == "SM001"
-        assert result[1].rule_id == "SM010"
-
-    def test_quit_keeps_remaining(self, sample_issues):
-        """Test that quit keeps the current and remaining issues."""
-        with patch("builtins.input", side_effect=["s", "q"]):
-            result = review_issues_interactively(sample_issues)
-
-        # First issue skipped, quit on second -> second and third kept
-        assert len(result) == 2
-        assert result[0].rule_id == "SM002"
-        assert result[1].rule_id == "SM010"
-
-    def test_fix_suggestion_then_keep(self, sample_issues):
-        """Test viewing a fix suggestion then keeping the issue."""
-        # 'f' shows suggestion, then 'k' keeps it
-        with patch("builtins.input", side_effect=["f", "k", "k", "k"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 3
-
-    def test_fix_suggestion_no_suggestion_available(self, sample_issues):
-        """Test that 'f' on an issue with no suggestion shows fallback message."""
-        # Second issue has no suggestion
-        with patch("builtins.input", side_effect=["k", "f", "k", "k"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 3
-
-    def test_invalid_choice_reprompts(self, sample_issues):
-        """Test that invalid input causes re-prompting."""
-        # 'x' is invalid, then 'k' is valid
-        with patch("builtins.input", side_effect=["x", "k", "k", "k"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 3
-
-    def test_eof_error_keeps_remaining(self, sample_issues):
-        """Test that EOFError keeps current and remaining issues."""
-        with patch("builtins.input", side_effect=["k", EOFError]):
-            result = review_issues_interactively(sample_issues)
-
-        # First kept, then EOFError on second -> second and third kept
-        assert len(result) == 3
-
-    def test_keyboard_interrupt_keeps_remaining(self, sample_issues):
-        """Test that KeyboardInterrupt keeps current and remaining issues."""
-        with patch("builtins.input", side_effect=["s", KeyboardInterrupt]):
-            result = review_issues_interactively(sample_issues)
-
-        # First skipped, KeyboardInterrupt on second -> second and third kept
-        assert len(result) == 2
-
-    def test_case_insensitive_input(self, sample_issues):
-        """Test that uppercase input is accepted."""
-        with patch("builtins.input", side_effect=["K", "S", "K"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 2
-
-    def test_whitespace_stripped_from_input(self, sample_issues):
-        """Test that leading/trailing whitespace in input is handled."""
-        with patch("builtins.input", side_effect=["  k  ", " s ", " k "]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 2
+@pytest.mark.parametrize("keys,kept,stderr_text", REVIEWS)
+def test_review(sample_issues, capsys, keys, kept, stderr_text):
+    with patch("builtins.input", side_effect=keys):
+        result = review_issues_interactively(sample_issues)
+    assert [i.rule_id for i in result] == kept
+    if stderr_text:
+        assert stderr_text in capsys.readouterr().err

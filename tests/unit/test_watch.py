@@ -9,111 +9,42 @@ import pytest
 from django_safe_migrations.watch import MigrationFileHandler
 
 
-class TestMigrationFileHandler:
-    """Tests for MigrationFileHandler."""
+@pytest.mark.parametrize(
+    "hook,path,is_directory,called",
+    [
+        ("on_modified", "/project/myapp/migrations/0002_add_field.py", False, True),
+        ("on_modified", "/project/myapp/migrations/", True, False),
+        ("on_modified", "/project/myapp/migrations/README.md", False, False),
+        ("on_modified", "/project/myapp/models.py", False, False),
+        ("on_created", "/project/myapp/migrations/0003_new.py", False, True),
+        ("on_created", "/project/myapp/views.py", False, False),
+        (
+            "on_modified",
+            "/deep/nested/path/app/migrations/0001_initial.py",
+            False,
+            True,
+        ),
+        ("on_modified", "/project/myapp/migrations/__init__.py", False, True),
+    ],
+    ids=[
+        "migration_modified",
+        "directory",
+        "non_python_file",
+        "python_file_outside_migrations",
+        "migration_created",
+        "non_migration_created",
+        "nested_migration_path",
+        "migrations_init",
+    ],
+)
+def test_handler_calls_back_for_migration_files(hook, path, is_directory, called):
+    callback = MagicMock()
+    event = MagicMock(is_directory=is_directory, src_path=path)
 
-    def test_callback_on_migration_file_modified(self):
-        """Test that the callback is invoked when a migration .py file is modified."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
+    getattr(MigrationFileHandler(callback=callback), hook)(event)
 
-        event = MagicMock()
-        event.is_directory = False
-        event.src_path = "/project/myapp/migrations/0002_add_field.py"
-
-        handler.on_modified(event)
-
-        callback.assert_called_once()
-
-    def test_no_callback_for_directory(self):
-        """Test that the callback is not invoked for directory events."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        event = MagicMock()
-        event.is_directory = True
-        event.src_path = "/project/myapp/migrations/"
-
-        handler.on_modified(event)
-
-        callback.assert_not_called()
-
-    def test_no_callback_for_non_python_file(self):
-        """Test that the callback is not invoked for non-Python files."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        event = MagicMock()
-        event.is_directory = False
-        event.src_path = "/project/myapp/migrations/README.md"
-
-        handler.on_modified(event)
-
-        callback.assert_not_called()
-
-    def test_no_callback_for_non_migration_python_file(self):
-        """Test that the callback is not invoked for Python files outside migrations."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        event = MagicMock()
-        event.is_directory = False
-        event.src_path = "/project/myapp/models.py"
-
-        handler.on_modified(event)
-
-        callback.assert_not_called()
-
-    def test_callback_on_migration_file_created(self):
-        """Test that the callback is invoked when a migration file is created."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        event = MagicMock()
-        event.is_directory = False
-        event.src_path = "/project/myapp/migrations/0003_new.py"
-
-        handler.on_created(event)
-
-        callback.assert_called_once()
-
-    def test_no_callback_for_non_migration_created(self):
-        """Test that on_created does not trigger for non-migration files."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        event = MagicMock()
-        event.is_directory = False
-        event.src_path = "/project/myapp/views.py"
-
-        handler.on_created(event)
-
-        callback.assert_not_called()
-
-    def test_callback_for_nested_migration_path(self):
-        """Test that deeply nested migration paths still trigger the callback."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        event = MagicMock()
-        event.is_directory = False
-        event.src_path = "/deep/nested/path/app/migrations/0001_initial.py"
-
-        handler.on_modified(event)
-
-        callback.assert_called_once()
-
-    def test_callback_for_init_py_in_migrations(self):
-        """Test that __init__.py inside migrations triggers the callback."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        event = MagicMock()
-        event.is_directory = False
-        event.src_path = "/project/myapp/migrations/__init__.py"
-
-        handler.on_modified(event)
-
+    assert callback.called is called
+    if called:
         callback.assert_called_once()
 
 
