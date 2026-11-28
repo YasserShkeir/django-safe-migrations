@@ -74,6 +74,11 @@ migrations.AlterField(...)
 3. To silence a rule for every operation of a migration, use
    `# safe-migrations: ignore-migration SM001`.
 
+A warning ending in "from 0.9.0 it will not" means the directive works only
+under the 0.7 reading (it reaches a neighbouring operation, or has text after
+the rule IDs without `--`). Apply the corrected form the warning gives before
+upgrading to 0.9.
+
 ## Configuration Issues
 
 ### "Unknown rule ID" Warnings

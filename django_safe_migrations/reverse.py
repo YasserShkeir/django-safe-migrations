@@ -181,11 +181,14 @@ def analyze_reverse_safety(
             from django_safe_migrations.utils import get_operation_line_number
 
             operation_line = get_operation_line_number(migration, idx)
+            # Strict reading only: 0.7 never suppressed rollback warnings, so
+            # there is no earlier behaviour to keep.
             suppression = find_suppression(
                 issue.rule_id,
                 suppressions,
                 file_path=file_path,
                 operation_line=operation_line,
+                lenient=False,
             )
             if suppression is not None:
                 logger.debug(

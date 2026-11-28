@@ -29,32 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `EXTRA_RULES` and the `RV0xx` family; previously only `SM` IDs parsed, and a
   registered custom ID was warned about as unknown.
 - **Malformed directives are reported.** A comment that starts with
-  `# safe-migrations:` but does not parse suppresses nothing and logs a
-  warning naming the file and line, as does an `ignore` directive that is not
-  on or directly above an operation.
-
-### Fixed
-
-- **An `ignore` directive now covers exactly one operation.** A directive at
-  the end of an operation's first line also silenced the operations starting
-  on the next two lines (and was reported as one suppressed check). It now
-  covers that operation only; a directive on its own line covers the next
-  operation when only blank lines and comments lie between them, and a
-  directive just above `operations = [` keeps covering the first operation.
-  Operations that were silenced by accident are checked again, so a project
-  that relied on the spill-over can see new findings.
-- **Directive syntax is anchored at both ends.** Text after the rule IDs other
-  than `-- reason` made the directive keep its first ID and drop the rest:
-  `ignore SM0010` suppressed SM001, `ignore allowed-by-reviewer` meant
-  `ignore all`, and `ignore SM001 reviewed by DBA` suppressed SM001. These now
-  suppress nothing and are warned about (write `ignore SM001 -- reviewed by
-  DBA`). Rule IDs may be separated by commas or spaces, so `ignore SM001
-  SM002` now suppresses both rules instead of only SM001.
-- With `--check-reverse`, an `all` directive was reported both as `all` and
-  once per `RV0xx` rule; the reverse pass now uses the same label and
-  de-duplication as the forward pass.
+  `# safe-migrations:` but does not parse logs a warning naming the file and
+  line, as does an `ignore` directive that is not on or directly above an
+  operation.
 
 ### Changed
+
+- **Strict directive rules.** An `ignore` directive covers exactly one
+  operation: the operation whose first line it ends, or else the next
+  operation below it when only blank lines and comments (or the
+  `operations = [` line) lie between them. The directive must be the whole
+  comment: rule IDs (letters plus three digits, separated by commas or
+  spaces) and an optional `-- reason`, nothing else. `ignore SM001 SM002`
+  therefore suppresses both rules (previously only SM001). Where the 0.7
+  reading would also suppress a rule, it still does in this release, with a
+  warning (see Deprecated).
 
 - **Inline directives are now anchored to real comments.** Directives are
   located with `tokenize` and matched from the start of the comment token, so
@@ -68,6 +57,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Previously `--check-reverse` findings were reported regardless.
 - Migrations containing suppression comments are no longer served from (or
   written to) `--cache`, so the suppression report is complete on every run.
+
+### Deprecated
+
+- Lenient parsing of `ignore` directives (spill-over to neighbouring
+  operations, a reason without `--`) still works in 0.8 with a warning; it
+  will stop working in 0.9. The 0.7 reader applied a directive to the
+  operations starting on its line and the two lines below it, and ignored any
+  text after the first rule IDs, so `ignore SM001 reviewed by DBA` meant
+  `ignore SM001` and `ignore allowed-by-reviewer` meant `ignore all`. Each
+  warning names the directive, the operation and the strict form to use
+  (`ignore SM001 -- reviewed by DBA`, or moving the directive onto the
+  operation it should cover).
+
+### Fixed
+
+- `ignore SM0010` (an ID followed by another digit) no longer suppresses
+  SM001; it is reported as malformed and suppresses nothing.
+- With `--check-reverse`, an `all` directive was reported both as `all` and
+  once per `RV0xx` rule; the reverse pass now uses the same label and
+  de-duplication as the forward pass.
 
 ## [0.7.1] - 2026-06-05
 

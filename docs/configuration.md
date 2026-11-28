@@ -384,6 +384,14 @@ Examples of malformed directives: `ignore SM0010`, `ignore SM001SM002`,
 well-formed directive naming an ID that no rule has (`ignore SM999`) is warned
 about as an unknown rule and suppresses nothing.
 
+!!! note "Transition until 0.9.0"
+    Directives the 0.7 reader accepted keep working in 0.8 with a warning: a
+    directive still silences the operations starting on its own line and the
+    two lines below it, and text after the rule IDs without `--` is ignored
+    (`ignore SM001 reviewed by DBA` still means `ignore SM001`). The warning
+    names the directive, the operation and the corrected form. From 0.9.0 only
+    the rules above apply. `ignore SM0010` never counts as `ignore SM001`.
+
 ### Where a Directive Counts
 
 A directive is honoured only when it is a **real Python comment** whose text

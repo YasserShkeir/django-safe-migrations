@@ -53,6 +53,16 @@ When the file's ``operations`` list cannot be located, the previous placement
 rule is used instead: the operation's own line or the one or two lines above
 it.
 
+Transition from the 0.7 reading
+-------------------------------
+Until 0.9.0, an operation is also silenced where the 0.7 reader would have
+silenced it: an ``ignore`` comment on the operation's line or one of the two
+lines above it, parsed with the old prefix-only pattern (``SM`` IDs, anything
+after them ignored). When only that lenient reading silences a rule, the rule
+stays silenced and a warning names the directive, the operation and the
+corrected form. ``ignore-migration`` (new in this release) is read strictly
+only, and an ID followed by more digits (``SM0010``) never counts as ``SM001``.
+
 A rule covered by a directive is **skipped, not run-and-filtered**: whatever
 the rule would have done (including raising) must not affect a migration the
 author already silenced. Each skipped check is recorded as a
@@ -70,7 +80,7 @@ import re
 import tokenize
 from dataclasses import dataclass
 from enum import Enum, unique
-from typing import TYPE_CHECKING, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Iterable, Optional
 
 logger = logging.getLogger("django_safe_migrations")
 
@@ -97,6 +107,19 @@ SUPPRESSION_PATTERN = re.compile(
 # A comment that starts like a directive. When it does not parse as one, it is
 # reported as malformed instead of being silently ignored.
 DIRECTIVE_PREFIX = re.compile(r"#\s*safe-migrations:", re.IGNORECASE)
+
+# The 0.7 ``ignore`` pattern: no end anchor, SM IDs only. Kept for one release
+# so directives it accepted keep working (with a warning). Unlike 0.7, an ID
+# followed by another digit does not match (``SM0010`` is not ``SM001``).
+LENIENT_PATTERN = re.compile(
+    r"#\s*safe-migrations:\s*ignore\s+"
+    r"(?P<rules>all|SM\d{3}(?!\d)(?:\s*,\s*SM\d{3}(?!\d))*)"
+    r"(?:\s*--\s*(?P<reason>.*))?",
+    re.IGNORECASE,
+)
+
+#: The release from which only the strict reading applies.
+STRICT_FROM = "0.9.0"
 
 # Cheap pre-filter for :func:`_parse_source`. Every directive SUPPRESSION_PATTERN
 # can match contains this literal, so a file without it cannot hold one and does
@@ -221,6 +244,23 @@ class SuppressionRecord:
         return line
 
 
+@dataclass
+class LenientDirective:
+    """An ``ignore`` comment as the 0.7 reader understood it.
+
+    Attributes:
+        suppression: The rules and reason the lenient reading found.
+        text: The comment as written.
+        malformed: Whether the strict reading rejects the comment.
+        corrected: The strict form with the lenient meaning.
+    """
+
+    suppression: Suppression
+    text: str
+    malformed: bool
+    corrected: str
+
+
 def format_suppression_report(records: Iterable[SuppressionRecord]) -> str:
     """Render suppression records as an auditable, deterministic block.
 
@@ -263,7 +303,10 @@ def _where(origin: Optional[str], line_number: int) -> str:
 
 
 def _parse_comment_token(
-    comment: str, line_number: int, origin: Optional[str] = None
+    comment: str,
+    line_number: int,
+    origin: Optional[str] = None,
+    warn_malformed: bool = True,
 ) -> Optional[Suppression]:
     """Parse an isolated comment token for a suppression directive.
 
@@ -271,6 +314,8 @@ def _parse_comment_token(
         comment: The comment text, starting at its own ``#``.
         line_number: The line number in the file.
         origin: The file the comment comes from, for warnings.
+        warn_malformed: Warn when the comment looks like a directive but
+            parses under neither the strict nor the lenient reading.
 
     Returns:
         A Suppression object if the comment *is* a directive, None otherwise.
@@ -280,7 +325,11 @@ def _parse_comment_token(
     text = comment.strip()
     match = SUPPRESSION_PATTERN.match(text)
     if not match:
-        if DIRECTIVE_PREFIX.match(text):
+        if (
+            warn_malformed
+            and DIRECTIVE_PREFIX.match(text)
+            and not LENIENT_PATTERN.match(text)
+        ):
             logger.warning(
                 "%s: malformed safe-migrations directive %r suppresses nothing. "
                 "Expected '# safe-migrations: ignore|ignore-migration "
@@ -343,6 +392,58 @@ def parse_suppression_comment(line: str, line_number: int) -> Optional[Suppressi
     return _parse_comment_token(line[comment_start:], line_number)
 
 
+def _parse_lenient(
+    comment: str, line_number: int, strict: Optional[Suppression]
+) -> Optional[LenientDirective]:
+    """Read a comment the way the 0.7 reader did, for the transition.
+
+    Args:
+        comment: The comment text, starting at its own ``#``.
+        line_number: The line number in the file.
+        strict: The strict reading of the same comment, if any.
+
+    Returns:
+        The lenient reading of an ``ignore`` comment, or None.
+    """
+    text = comment.strip()
+    match = LENIENT_PATTERN.match(text)
+    if not match:
+        return None
+    rules_str = match.group("rules")
+    if rules_str.lower() == "all":
+        rules = {"all"}
+    else:
+        rules = {r.strip().upper() for r in rules_str.split(",")}
+    reason = match.group("reason")
+    suppression = Suppression(
+        rules=rules,
+        reason=reason.strip() if reason else None,
+        line_number=line_number,
+        scope=SuppressionScope.OPERATION,
+    )
+
+    rest = text[match.end() :]
+    if rest and text[match.end() - 1].isalnum() and rest[0].isalnum():
+        # The match stopped inside a word ("all" of "allowed"): keep the word.
+        word_start = match.start("rules") + len(rules_str)
+        while word_start > match.start("rules") and text[word_start - 1].isalnum():
+            word_start -= 1
+        rest = text[word_start:]
+    rest = rest.strip().lstrip("#").strip()
+    ids = "all" if rules == {"all"} else ", ".join(sorted(rules))
+    corrected = f"# safe-migrations: ignore {ids}"
+    explanation = " ".join(part for part in (suppression.reason, rest) if part)
+    if explanation:
+        corrected += f" -- {explanation}"
+
+    return LenientDirective(
+        suppression=suppression,
+        text=text,
+        malformed=strict is None,
+        corrected=corrected,
+    )
+
+
 class SuppressionMap(dict[int, Suppression]):
     """Directives by line number, plus the operation each ``ignore`` covers.
 
@@ -354,6 +455,16 @@ class SuppressionMap(dict[int, Suppression]):
     """
 
     bindings: Optional[dict[int, int]] = None
+    #: Where each directive-like comment sits: the operation it would cover
+    #: under the strict placement rule (None when it covers none).
+    placement: Optional[dict[int, Optional[int]]] = None
+    #: The 0.7 reading of each ``ignore`` comment, honoured until 0.9.0.
+    lenient: Optional[dict[int, LenientDirective]] = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Create an empty map (or one filled like a ``dict``)."""
+        super().__init__(*args, **kwargs)
+        self._warned: set[tuple[int, int]] = set()
 
 
 _NON_CODE_TOKENS = {
@@ -432,50 +543,81 @@ def _operation_start_lines(source: str) -> Optional[tuple[list[int], int]]:
     return None
 
 
-def _bind_operation_directives(
-    suppressions: dict[int, Suppression],
+def _place_directives(
+    lines: Iterable[int],
     operation_lines: list[int],
     list_line: int,
     code_lines: set[int],
-    origin: Optional[str],
-) -> dict[int, int]:
-    """Map each operation-scoped directive to the one operation it covers.
+) -> dict[int, Optional[int]]:
+    """Find the one operation each directive line covers (strict placement).
 
     Args:
-        suppressions: Directives by line.
+        lines: Lines holding ``ignore`` directives.
         operation_lines: First line of each operation, in file order.
         list_line: The ``operations = [`` line. It may sit between a directive
             and the first operation, which keeps a directive written just above
             the list covering the first operation, as it always has.
         code_lines: Lines that hold code (not just comments or whitespace).
-        origin: The file, for warnings.
 
     Returns:
-        ``{directive line: operation first line}`` for every bound directive.
+        ``{directive line: operation first line, or None}``.
     """
     starts = sorted(set(operation_lines))
     opaque = code_lines - {list_line}
-    bindings: dict[int, int] = {}
-    for line, suppression in suppressions.items():
-        if suppression.scope is not SuppressionScope.OPERATION:
-            continue
+    placement: dict[int, Optional[int]] = {}
+    for line in lines:
         if line in starts:
             # Trailing comment on the operation's first line.
-            bindings[line] = line
+            placement[line] = line
             continue
         following = next((start for start in starts if start > line), None)
         if following is not None and not any(
             between in opaque for between in range(line + 1, following)
         ):
-            bindings[line] = following
+            placement[line] = following
+        else:
+            placement[line] = None
+    return placement
+
+
+def _lenient_window(line: int, operation_lines: list[int]) -> list[int]:
+    """Operations the 0.7 rule reaches from a directive: its line or 2 below."""
+    return [start for start in operation_lines if 0 <= start - line <= 2]
+
+
+def _warn_directives(
+    suppressions: SuppressionMap,
+    operation_lines: list[int],
+    origin: Optional[str],
+) -> None:
+    """Warn, at parse time, about ``ignore`` comments that silence nothing.
+
+    A comment the lenient reading still applies to some operation is warned
+    about when it is applied (see :func:`find_operation_suppression`).
+    """
+    placement = suppressions.placement or {}
+    lenient = suppressions.lenient or {}
+    for line in sorted(placement):
+        if _lenient_window(line, operation_lines) and line in lenient:
             continue
-        logger.warning(
-            "%s: 'ignore' directive is not on or directly above an operation, "
-            "so it suppresses nothing. Put it on the operation's first line or "
-            "on its own line just above the operation.",
-            _where(origin, line),
-        )
-    return bindings
+        strict = suppressions.get(line)
+        if strict is not None:
+            if placement[line] is None:
+                logger.warning(
+                    "%s: 'ignore' directive is not on or directly above an "
+                    "operation, so it suppresses nothing. Put it on the "
+                    "operation's first line or on its own line just above "
+                    "the operation.",
+                    _where(origin, line),
+                )
+        elif line in lenient:
+            logger.warning(
+                "%s: malformed safe-migrations directive %r suppresses nothing. "
+                "Write %r.",
+                _where(origin, line),
+                lenient[line].text,
+                lenient[line].corrected,
+            )
 
 
 def _parse_source(source: str, origin: Optional[str] = None) -> SuppressionMap:
@@ -496,26 +638,49 @@ def _parse_source(source: str, origin: Optional[str] = None) -> SuppressionMap:
     if not DIRECTIVE_HINT.search(source):
         return suppressions
 
+    lenient: dict[int, LenientDirective] = {}
+
+    def read(comment: str, line_number: int) -> None:
+        strict = _parse_comment_token(comment, line_number, origin)
+        if strict:
+            suppressions[line_number] = strict
+        reading = _parse_lenient(comment, line_number, strict)
+        if reading is not None:
+            lenient[line_number] = reading
+
     comments, tokenized_through, code_lines = _tokenize_comments(source)
     for line_number, comment in comments.items():
-        suppression = _parse_comment_token(comment, line_number, origin)
-        if suppression:
-            suppressions[line_number] = suppression
+        read(comment, line_number)
 
     if tokenized_through is not None:
         for line_number, line in enumerate(source.splitlines(), start=1):
             if line_number <= tokenized_through:
                 continue
-            suppression = parse_suppression_comment(line, line_number)
-            if suppression:
-                suppressions[line_number] = suppression
+            comment_start = line.find("#")
+            if comment_start != -1:
+                read(line[comment_start:], line_number)
+
+    suppressions.lenient = lenient
 
     located = _operation_start_lines(source)
     if located is not None and tokenized_through is None:
         operation_lines, list_line = located
-        suppressions.bindings = _bind_operation_directives(
-            suppressions, operation_lines, list_line, code_lines, origin
+        directive_lines = set(lenient) | {
+            line
+            for line, suppression in suppressions.items()
+            if suppression.scope is SuppressionScope.OPERATION
+        }
+        suppressions.placement = _place_directives(
+            directive_lines, operation_lines, list_line, code_lines
         )
+        suppressions.bindings = {
+            line: bound
+            for line, bound in suppressions.placement.items()
+            if bound is not None
+            and line in suppressions
+            and suppressions[line].scope is SuppressionScope.OPERATION
+        }
+        _warn_directives(suppressions, operation_lines, origin)
 
     return suppressions
 
@@ -561,6 +726,7 @@ def find_operation_suppression(
     operation_line: Optional[int],
     rule_id: str,
     suppressions: Optional[dict[int, Suppression]] = None,
+    lenient: bool = True,
 ) -> Optional[Suppression]:
     """Return the operation-scoped suppression covering a rule, if any.
 
@@ -571,11 +737,18 @@ def find_operation_suppression(
     could not be located), the previous rule applies: a directive on the
     operation's line or on one of the two lines above it.
 
+    Until 0.9.0, a rule the strict reading leaves unsuppressed is still
+    suppressed where the 0.7 reading would have suppressed it, with a warning
+    (see :class:`LenientDirective`).
+
     Args:
         file_path: Path to the migration file.
         operation_line: Line number of the operation.
         rule_id: The rule ID to check.
         suppressions: Pre-parsed suppressions (optional, for performance).
+        lenient: Also apply the 0.7 reading (the default during the
+            transition). The reverse-safety pass, which 0.7 never suppressed,
+            passes ``False``.
 
     Returns:
         The matching Suppression, or None.
@@ -604,7 +777,61 @@ def find_operation_suppression(
         ):
             return candidate
 
+    readings: Optional[dict[int, LenientDirective]] = (
+        getattr(suppressions, "lenient", None) if lenient else None
+    )
+    if not readings:
+        return None
+    for line in (operation_line, operation_line - 1, operation_line - 2):
+        reading = readings.get(line)
+        if reading is not None and reading.suppression.suppresses(rule_id):
+            _warn_lenient(suppressions, reading, operation_line, file_path)
+            return reading.suppression
     return None
+
+
+def _warn_lenient(
+    suppressions: dict[int, Suppression],
+    reading: LenientDirective,
+    operation_line: int,
+    origin: Optional[str],
+) -> None:
+    """Warn (once per directive and operation) that only 0.7 rules apply."""
+    line = reading.suppression.line_number
+    warned = getattr(suppressions, "_warned", None)
+    if warned is not None:
+        if (line, operation_line) in warned:
+            return
+        warned.add((line, operation_line))
+
+    problems = []
+    if reading.malformed:
+        problems.append(
+            f"{reading.text!r} is not a valid directive (write "
+            f"{reading.corrected!r})"
+        )
+    placement = getattr(suppressions, "placement", None) or {}
+    if line in placement and placement[line] != operation_line:
+        covered = placement[line]
+        problems.append(
+            "by its position it covers "
+            + (f"the operation on line {covered}" if covered else "no operation")
+            + f", not the one on line {operation_line} (to keep silencing that "
+            "operation, move the directive onto its first line or the line "
+            "just above it)"
+        )
+    if not problems:  # e.g. no operations list: only the grammar differs
+        problems.append(f"{reading.text!r} is read leniently")
+    rules = sorted(reading.suppression.rules)
+    logger.warning(
+        "%s: %s. It still suppresses %s on the operation on line %d in this "
+        "release; from %s it will not.",
+        _where(origin, line),
+        "; ".join(problems),
+        ", ".join(rules),
+        operation_line,
+        STRICT_FROM,
+    )
 
 
 def is_operation_suppressed(
@@ -673,6 +900,7 @@ def find_suppression(
     suppressions: dict[int, Suppression],
     file_path: Optional[str] = None,
     operation_line: Optional[int] = None,
+    lenient: bool = True,
 ) -> Optional[Suppression]:
     """Return whichever suppression silences ``rule_id`` here, if any.
 
@@ -685,6 +913,8 @@ def find_suppression(
         file_path: Path to the migration file.
         operation_line: Line number of the operation, if operation-scoped
             suppression should also be considered.
+        lenient: Also apply the 0.7 reading of ``ignore`` comments (see
+            :func:`find_operation_suppression`).
 
     Returns:
         The matching Suppression, or None.
@@ -692,7 +922,9 @@ def find_suppression(
     migration_level = find_migration_suppression(rule_id, suppressions)
     if migration_level is not None:
         return migration_level
-    return find_operation_suppression(file_path, operation_line, rule_id, suppressions)
+    return find_operation_suppression(
+        file_path, operation_line, rule_id, suppressions, lenient=lenient
+    )
 
 
 def get_suppression_reason(

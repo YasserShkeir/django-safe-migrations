@@ -103,7 +103,9 @@ def test_parse_suppression_comment(comment, expected):
     "comment,warning",
     [
         ("# safe-migrations: ignore SM0010", "malformed"),
-        ("# safe-migrations: ignore allowed-by-reviewer", "malformed"),
+        # Read leniently until 0.9.0: warned about where it is applied.
+        ("# safe-migrations: ignore allowed-by-reviewer", None),
+        ("# safe-migrations: ignore SM001 reviewed by DBA", None),
         ("# safe-migrations: ignore-migrations SM038", "malformed"),
         ("# safe-migrations: ignore SM999", "unknown rule(s): SM999"),
         ("# safe-migrations: ignore SM001, SM999", "unknown rule(s): SM999"),
@@ -197,8 +199,8 @@ class Migration(migrations.Migration):
 """
 
 
-def _bound(tmp_path, body, before=""):
-    """Parse a migration and return {operation line: rules suppressed there}."""
+def _bound(tmp_path, body, before="", lenient=True):
+    """Parse a migration and list the rules suppressed on each operation."""
     path = tmp_path / f"m_{uuid.uuid4().hex}.py"
     path.write_text(MIGRATION_SHELL.format(before=before, body=body))
     suppressions = get_suppressions_from_file(str(path))
@@ -208,14 +210,15 @@ def _bound(tmp_path, body, before=""):
         for n, text in enumerate(lines, start=1)
         if text.strip().startswith("migrations.")
     ]
-    return {
-        n: sorted(
+    return [
+        sorted(
             rule
             for rule in ("SM001", "SM002")
-            if find_suppression(rule, suppressions, str(path), n) is not None
+            if find_suppression(rule, suppressions, str(path), n, lenient=lenient)
+            is not None
         )
         for n in op_lines
-    }
+    ]
 
 
 def _op(name):
@@ -223,8 +226,10 @@ def _op(name):
     return f'        migrations.AddField("item", "{name}", {field}),'
 
 
+# (operations, lines above "operations = [", strict result, result in this
+# release: strict plus the 0.7 two-lines-below reach, which warns)
 @pytest.mark.parametrize(
-    "body,before,expected",
+    "body,before,strict,transition",
     [
         pytest.param(
             # Trailing comment on op a: covers a only (it used to bleed into b, c).
@@ -233,12 +238,14 @@ def _op(name):
             ),
             "",
             [["SM001"], [], []],
+            [["SM001"], ["SM001"], ["SM001"]],
             id="trailing_comment_covers_only_its_operation",
         ),
         pytest.param(
             "\n".join(["        # safe-migrations: ignore SM001", _op("a"), _op("b")]),
             "",
             [["SM001"], []],
+            [["SM001"], ["SM001"]],
             id="line_above",
         ),
         pytest.param(
@@ -246,6 +253,7 @@ def _op(name):
                 ["        # safe-migrations: ignore SM001", "", _op("a"), _op("b")]
             ),
             "",
+            [["SM001"], []],
             [["SM001"], []],
             id="blank_line_between",
         ),
@@ -261,6 +269,7 @@ def _op(name):
             ),
             "",
             [["SM001", "SM002"], []],
+            [["SM001", "SM002"], []],
             id="stacked_directives_and_comments",
         ),
         pytest.param(
@@ -275,11 +284,12 @@ def _op(name):
             ),
             "",
             [[], ["SM001"]],
+            [[], ["SM001"]],
             id="closing_paren_of_previous_operation",
         ),
         pytest.param(
-            # Inside an operation's arguments: covers nothing (it used to
-            # silence the next operation).
+            # Inside an operation's arguments: covers nothing strictly; the
+            # 0.7 reach still silences the next operation, with a warning.
             "\n".join(
                 [
                     "        migrations.AddField(",
@@ -291,35 +301,123 @@ def _op(name):
             ),
             "",
             [[], []],
+            [[], ["SM001"]],
             id="inside_operation_arguments",
         ),
         pytest.param(
             _op("a") + "\n" + _op("b"),
             "    # safe-migrations: ignore SM001",
             [["SM001"], []],
+            [["SM001"], []],
             id="above_the_operations_list",
         ),
     ],
 )
 def test_ignore_directive_covers_exactly_one_operation(
-    tmp_path, body, before, expected
+    tmp_path, caplog, body, before, strict, transition
 ):
-    bound = _bound(tmp_path, body, before)
-    assert [bound[line] for line in sorted(bound)] == expected
+    assert _bound(tmp_path, body, before, lenient=False) == strict
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+        assert _bound(tmp_path, body, before) == transition
+    lenient_only = strict != transition
+    assert ("from 0.9.0 it will not" in caplog.text) is lenient_only
 
 
 def test_unbound_directive_warns(tmp_path, caplog):
+    """A directive that reaches no operation under either reading."""
     body = "\n".join(
         [
             "        migrations.AddField(",
-            '            "item", "a", models.CharField(max_length=5),'
-            "  # safe-migrations: ignore SM001",
+            '            "item",',
+            '            "a",  # safe-migrations: ignore SM001',
+            "            models.CharField(max_length=5),",
             "        ),",
         ]
     )
     with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
-        _bound(tmp_path, body)
+        assert _bound(tmp_path, body) == [[]]
     assert "not on or directly above an operation" in caplog.text
+
+
+# One case per path that only the 0.7 reading suppresses. Each still
+# suppresses in this release and warns with the corrected form.
+LENIENT_ONLY = [
+    pytest.param(
+        _op("a") + "  # safe-migrations: ignore SM001\n" + _op("b"),
+        1,
+        "SM001",
+        ["covers the operation on line", "move the directive onto"],
+        id="spill_over_onto_next_operation",
+    ),
+    pytest.param(
+        "        # safe-migrations: ignore SM001 reviewed by DBA\n" + _op("a"),
+        0,
+        "SM001",
+        ["'# safe-migrations: ignore SM001 -- reviewed by DBA'"],
+        id="reason_without_dashes",
+    ),
+    pytest.param(
+        "        # safe-migrations: ignore SM001  # noqa\n" + _op("a"),
+        0,
+        "SM001",
+        ["'# safe-migrations: ignore SM001 -- noqa'"],
+        id="trailing_noqa",
+    ),
+    pytest.param(
+        "        # safe-migrations: ignore allowed-by-reviewer\n" + _op("a"),
+        0,
+        "SM002",
+        ["'# safe-migrations: ignore all -- allowed-by-reviewer'"],
+        id="non_id_word_read_as_all",
+    ),
+]
+
+
+@pytest.mark.parametrize("body,op_index,rule_id,hints", LENIENT_ONLY)
+def test_lenient_reading_still_suppresses_and_warns(
+    tmp_path, caplog, body, op_index, rule_id, hints
+):
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+        assert rule_id in _bound(tmp_path, body)[op_index]
+    assert rule_id not in _bound(tmp_path, body, lenient=False)[op_index]
+    assert "It still suppresses" in caplog.text
+    assert "from 0.9.0 it will not" in caplog.text
+    for hint in hints:
+        assert hint in caplog.text
+
+
+def test_id_with_extra_digit_suppresses_nothing(tmp_path, caplog):
+    """``ignore SM0010`` has no lenient reading: it never meant SM001."""
+    body = "        # safe-migrations: ignore SM0010\n" + _op("a")
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+        assert _bound(tmp_path, body) == [[]]
+    assert "malformed" in caplog.text
+    assert "suppresses nothing" in caplog.text
+
+
+def test_lenient_directive_out_of_reach_suppresses_nothing(tmp_path, caplog):
+    """A malformed directive more than two lines above any operation."""
+    body = "\n".join(
+        [
+            "        # safe-migrations: ignore SM001 reviewed by DBA",
+            "        # one",
+            "        # two",
+            _op("a"),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+        assert _bound(tmp_path, body) == [[]]
+    assert "suppresses nothing" in caplog.text
+    assert "'# safe-migrations: ignore SM001 -- reviewed by DBA'" in caplog.text
+
+
+def test_lenient_warning_once_per_directive_and_operation(tmp_path, caplog):
+    body = "        # safe-migrations: ignore SM001, SM002 reviewed\n" + _op("a")
+    with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+        assert _bound(tmp_path, body) == [["SM001", "SM002"]]
+    assert caplog.text.count("It still suppresses") == 1
 
 
 # Without bindings (a plain dict, or a file whose operations list cannot be
@@ -638,8 +736,10 @@ class TestSuppressionBlastRadius:
         assert "RV001" not in found
         assert [r.rule_id for r in analyzer.suppression_records] == ["RV001"]
 
-    def test_trailing_directive_does_not_bleed(self, analyze_migration_source) -> None:
-        """A directive on one operation's line leaves the next ones checked."""
+    def test_trailing_directive_spill_warns(
+        self, analyze_migration_source, caplog
+    ) -> None:
+        """The 0.7 spill-over still suppresses this release, with warnings."""
         operations = "\n".join(
             f'        migrations.AddField("user", "{name}", '
             f"models.CharField(max_length=5)),{comment}"
@@ -655,14 +755,19 @@ class TestSuppressionBlastRadius:
             "    dependencies = []\n"
             f"    operations = [\n{operations}\n    ]\n"
         )
-        _, analyzer = analyze_migration_source(source)
+        with caplog.at_level(logging.WARNING, logger="django_safe_migrations"):
+            _, analyzer = analyze_migration_source(source)
         sm001_lines = [
             i.line_number for i in analyzer.test_issues if i.rule_id == "SM001"
         ]
 
-        assert sorted(sm001_lines) == [8, 9]
+        assert sm001_lines == []
+        # One record per silenced operation: a strictly, b and c leniently.
         report = format_suppression_report(analyzer.suppression_records)
-        assert report.startswith("Suppressed 1 check(s)")
+        assert report.startswith("Suppressed 3 check(s)")
+        for line in (8, 9):
+            assert f"on the operation on line {line}" in caplog.text
+        assert "on the operation on line 7" not in caplog.text
 
 
 class ExplodingRule(BaseRule):
