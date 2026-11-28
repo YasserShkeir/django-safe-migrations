@@ -52,26 +52,35 @@ jobs:
 
   test:
     name: Test (Python ${{ matrix.python-version }}, Django ${{ matrix.django-version }})
-    runs-on: ubuntu-latest
+    # ubuntu-latest (26.04) has no Python 3.9 build; keep 3.9 on 24.04.
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     needs: lint
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
-        django-version: ["3.2", "4.2", "5.0", "5.1", "6.0"]
+        django-version: ["3.2", "4.2", "5.0", "5.1", "5.2", "6.0", "6.1"]
         exclude:
           # Django 5.0+ requires Python 3.10+
           - python-version: "3.9"
             django-version: "5.0"
           - python-version: "3.9"
             django-version: "5.1"
-          # Django 6.0 requires Python 3.12+
+          - python-version: "3.9"
+            django-version: "5.2"
+          # Django 6.0+ requires Python 3.12+
           - python-version: "3.9"
             django-version: "6.0"
           - python-version: "3.10"
             django-version: "6.0"
           - python-version: "3.11"
             django-version: "6.0"
+          - python-version: "3.9"
+            django-version: "6.1"
+          - python-version: "3.10"
+            django-version: "6.1"
+          - python-version: "3.11"
+            django-version: "6.1"
           # Django 3.2 doesn't support Python 3.12+
           - python-version: "3.12"
             django-version: "3.2"
@@ -87,6 +96,10 @@ jobs:
             django-version: "5.0"
           - python-version: "3.14"
             django-version: "5.1"
+        include:
+          # Newest Python on the newest Django only
+          - python-version: "3.15"
+            django-version: "6.1"
 
     services:
       postgres:
