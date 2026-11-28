@@ -1,7 +1,6 @@
-.PHONY: help install install-dev test test-cov lint format typecheck clean build release ci-check
+.PHONY: help install install-dev test test-cov test-parallel lint format typecheck clean build ci-check ci-check-fast tox tox-parallel docs docs-serve
 
 PYTHON ?= python
-VERSION ?= $(shell $(PYTHON) -c "from django_safe_migrations import __version__; print(__version__)")
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -42,12 +41,6 @@ clean:  ## Clean build artifacts
 
 build: clean  ## Build package
 	$(PYTHON) -m build
-
-release: build  ## Release to PyPI (usage: make release VERSION=x.y.z)
-	@echo "Releasing version $(VERSION)"
-	git tag -a v$(VERSION) -m "Release v$(VERSION)"
-	git push origin v$(VERSION)
-	$(PYTHON) -m twine upload dist/*
 
 ci-check: lint typecheck test  ## Run all CI checks
 

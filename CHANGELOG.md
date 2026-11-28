@@ -15,10 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Suppresses a rule for a whole migration file, complementing the existing
   per-operation `ignore` directive. Opt-in and default-off; unknown rule IDs
   are warned about and suppress nothing.
-- **Suppression reporting.** Every finding an inline directive silences is
-  now listed on stderr — one line per suppressed rule with the directive's
-  file, line, scope and reason — so a clean run cannot be confused with a
-  silently skipped one. stderr keeps machine-readable stdout intact.
+- **Suppression reporting.** Every check an inline directive silences is now
+  listed on stderr (`Suppressed N check(s) via inline comments:`) with the
+  directive's file, line, rule, scope and reason, so a clean run cannot be
+  confused with a silently skipped one. A directive that names rules gets one
+  line per rule; an `all` directive gets a single `all` line. stderr keeps
+  machine-readable stdout intact.
 
 ### Changed
 

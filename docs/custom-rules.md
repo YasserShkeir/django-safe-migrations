@@ -90,10 +90,16 @@ The main method that inspects each migration operation.
 **Parameters:**
 
 - `operation` - A Django migration operation (e.g., `AddField`, `RunSQL`)
+
 - `migration` - The migration object containing the operation
+
 - `**kwargs` - Additional context:
+
   - `db_vendor`: Current database vendor string (e.g., `"postgresql"`)
-  - `app_label`: The Django app label
+  - `old_field`: For `AlterField` only, the field as it was before the
+    operation (when it can be resolved from the migration state)
+
+  Use `migration.app_label` for the app label.
 
 **Returns:**
 

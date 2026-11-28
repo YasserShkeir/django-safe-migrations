@@ -372,12 +372,15 @@ anchored line scan rather than failing the run.
 
 ### Suppression Reporting
 
-Every finding a directive silences is reported on **stderr**, one line per
-suppressed rule, so a clean run can never be confused with a silently skipped
-one:
+Every check a directive silences is reported on **stderr**, so a clean run can
+never be confused with a silently skipped one. Each line names the directive's
+file, line, rule and scope, plus the reason when one is given. A suppressed rule
+is skipped rather than run, so the report counts *checks that did not run*, not
+confirmed findings. A directive that names rules gets one line per named rule;
+`ignore all` / `ignore-migration all` gets a single `all` line:
 
 ```text
-Suppressed 2 finding(s) via inline comments:
+Suppressed 2 check(s) via inline comments:
   myapp/migrations/0007_backfill.py (myapp/0007_backfill):5 SM038 [migration] -- reviewed by DBA
   myapp/migrations/0007_backfill.py (myapp/0007_backfill):18 SM007 [operation] -- idempotent
 ```

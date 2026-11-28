@@ -43,11 +43,15 @@ nav:
       - Configuration: configuration.md
       - Django Compatibility: django-compatibility.md
       - Comparison: comparison.md
+      - Troubleshooting: troubleshooting.md
   - Integration:
       - CI/CD: ci_integration.md
       - Pre-commit: pre-commit.md
       - GitHub Code Scanning: github-code-scanning.md
-  - API: api.md
+  - Extending:
+      - API: api.md
+      - Custom Rules: custom-rules.md
+      - Architecture: architecture.md
   - Changelog: changelog.md
   - Support: support.md
 
