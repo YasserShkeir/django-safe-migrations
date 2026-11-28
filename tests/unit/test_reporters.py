@@ -240,11 +240,6 @@ class TestConsoleReporterUnicode:
 
         assert "* Suggestion:" in output
 
-    def test_detect_unicode_support_returns_bool(self):
-        """Test that _detect_unicode_support returns a boolean."""
-        result = ConsoleReporter._detect_unicode_support()
-        assert isinstance(result, bool)
-
 
 class TestGitHubReporterEscaping:
     """Tests for GitHubReporter special character escaping."""

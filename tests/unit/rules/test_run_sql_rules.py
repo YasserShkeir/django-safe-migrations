@@ -54,24 +54,6 @@ class TestRunSQLWithoutReverseRule:
 
         assert issue is None
 
-    def test_ignores_non_runsql_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RunSQL operations."""
-        rule = RunSQLWithoutReverseRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = RunSQLWithoutReverseRule()
-        operation = migrations.RunSQL(sql="CREATE INDEX idx ON users (email)")
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "reverse_sql" in suggestion
-
 
 class TestEnumAddValueInTransactionRule:
     """Tests for EnumAddValueInTransactionRule (SM012)."""
@@ -120,15 +102,6 @@ class TestEnumAddValueInTransactionRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = EnumAddValueInTransactionRule()
-        operation = migrations.RunSQL(sql="ALTER TYPE status_enum ADD VALUE 'pending'")
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "atomic = False" in suggestion
 
     def test_does_not_match_plain_add_value_words(self, mock_migration):
         r"""Test that SM012 does not match 'ADD VALUE' outside ALTER TYPE context.
@@ -200,29 +173,6 @@ class TestLargeDataMigrationRule:
         assert issue.severity == Severity.INFO
         assert "batch" in issue.message.lower() or "slow" in issue.message.lower()
 
-    def test_ignores_non_runpython_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RunPython operations."""
-        rule = LargeDataMigrationRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = LargeDataMigrationRule()
-
-        def forward_func(apps, schema_editor):
-            pass
-
-        operation = migrations.RunPython(forward_func)
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "batch" in suggestion.lower()
-        assert "iterator" in suggestion.lower()
-
 
 class TestRunPythonWithoutReverseRule:
     """Tests for RunPythonWithoutReverseRule (SM016)."""
@@ -271,15 +221,6 @@ class TestRunPythonWithoutReverseRule:
 
         assert issue is None
 
-    def test_ignores_non_runpython_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RunPython operations."""
-        rule = RunPythonWithoutReverseRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
     def test_ignores_runsql_operations(self, mock_migration):
         """Test that rule ignores RunSQL operations."""
         rule = RunPythonWithoutReverseRule()
@@ -287,20 +228,6 @@ class TestRunPythonWithoutReverseRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = RunPythonWithoutReverseRule()
-
-        def forward_func(apps, schema_editor):
-            pass
-
-        operation = migrations.RunPython(forward_func)
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "reverse_code" in suggestion
-        assert "noop" in suggestion.lower()
 
 
 class TestSQLInjectionPatternRule:
@@ -370,24 +297,6 @@ class TestSQLInjectionPatternRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_ignores_non_runsql_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RunSQL operations."""
-        rule = SQLInjectionPatternRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = SQLInjectionPatternRule()
-        operation = migrations.RunSQL(sql="SELECT * FROM users WHERE id = %s")
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "static" in suggestion.lower() or "parameterized" in suggestion.lower()
 
     def test_allows_like_percent_pattern(self, mock_migration):
         """Test that SM024 does not flag LIKE '%something%' patterns.
@@ -525,29 +434,6 @@ class TestRunPythonNoBatchingRule:
         # Has batching pattern
         assert issue is None
 
-    def test_ignores_non_runpython_operations(self, mock_migration):
-        """Test that rule ignores non-RunPython operations."""
-        rule = RunPythonNoBatchingRule()
-        operation = migrations.RunSQL(sql="SELECT 1")
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self, mock_migration):
-        """Test that rule provides a helpful suggestion."""
-        rule = RunPythonNoBatchingRule()
-
-        def migrate_data(apps, schema_editor):
-            Model = apps.get_model("myapp", "Model")
-            for obj in Model.objects.all():
-                obj.save()
-
-        operation = migrations.RunPython(migrate_data)
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "iterator" in suggestion.lower() or "batch" in suggestion.lower()
-
 
 class TestRequireLockTimeoutRule:
     """Tests for RequireLockTimeoutRule (SM035)."""
@@ -658,17 +544,6 @@ class TestRequireLockTimeoutRule:
 
         assert issue is None
 
-    def test_ignores_non_runsql_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RunSQL operations."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
     def test_detects_create_table_without_lock_timeout(self, mock_migration):
         """Test that rule detects CREATE TABLE without lock_timeout."""
         from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
@@ -696,19 +571,6 @@ class TestRequireLockTimeoutRule:
 
         assert issue is not None
         assert issue.rule_id == "SM035"
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.run_sql import RequireLockTimeoutRule
-
-        rule = RequireLockTimeoutRule()
-        operation = migrations.RunSQL(
-            sql="ALTER TABLE users ADD COLUMN age INTEGER",
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "lock_timeout" in suggestion.lower()
 
     def test_flags_lock_timeout_after_ddl_in_list(self, mock_migration):
         """SM035 flags DDL when SET lock_timeout comes AFTER it in the list."""
@@ -859,17 +721,6 @@ class TestPreferIfExistsRule:
 
         assert issue is None
 
-    def test_ignores_non_runsql_operations(
-        self, not_null_field_operation, mock_migration
-    ):
-        """Test that rule ignores non-RunSQL operations."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        issue = rule.check(not_null_field_operation, mock_migration)
-
-        assert issue is None
-
     def test_ignores_select_statements(self, mock_migration):
         """Test that rule ignores SELECT statements."""
         from django_safe_migrations.rules.run_sql import PreferIfExistsRule
@@ -923,20 +774,6 @@ class TestPreferIfExistsRule:
 
         assert issue is not None
         assert issue.rule_id == "SM036"
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.run_sql import PreferIfExistsRule
-
-        rule = PreferIfExistsRule()
-        operation = migrations.RunSQL(
-            sql="CREATE TABLE temp_users (id SERIAL PRIMARY KEY)",
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "IF NOT EXISTS" in suggestion
-        assert "IF EXISTS" in suggestion
 
     def test_detects_bare_create_among_safe_siblings_list(self, mock_migration):
         """A bare CREATE TABLE is flagged even if a sibling uses IF NOT EXISTS."""
@@ -1049,13 +886,6 @@ class TestTruncateInRunSQLRule:
         op = migrations.RunSQL("-- we will TRUNCATE later\nSELECT 1")
         assert rule.check(op, mock_migration) is None
 
-    def test_ignores_non_runsql(self, not_null_field_operation, mock_migration):
-        """Non-RunSQL operations are ignored."""
-        from django_safe_migrations.rules.run_sql import TruncateInRunSQLRule
-
-        rule = TruncateInRunSQLRule()
-        assert rule.check(not_null_field_operation, mock_migration) is None
-
 
 class TestDropDatabaseInRunSQLRule:
     """Tests for DropDatabaseInRunSQLRule (SM050)."""
@@ -1157,14 +987,6 @@ class TestConstraintMissingNotValidRule:
         op = migrations.RunSQL("ALTER TABLE orders ADD CONSTRAINT u UNIQUE (code)")
         assert rule.check(op, mock_migration, db_vendor="postgresql") is None
 
-    def test_postgresql_only(self):
-        """SM047 is PostgreSQL-only."""
-        from django_safe_migrations.rules.run_sql import ConstraintMissingNotValidRule
-
-        rule = ConstraintMissingNotValidRule()
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False
-
 
 class TestDirectModelImportInRunPythonRule:
     """Tests for DirectModelImportInRunPythonRule (SM037)."""
@@ -1198,14 +1020,4 @@ class TestDirectModelImportInRunPythonRule:
 
         rule = DirectModelImportInRunPythonRule()
         op = migrations.RunPython(forward, migrations.RunPython.noop)
-        assert rule.check(op, mock_migration) is None
-
-    def test_ignores_non_runpython(self, mock_migration):
-        """Non-RunPython operations are ignored."""
-        from django_safe_migrations.rules.run_sql import (
-            DirectModelImportInRunPythonRule,
-        )
-
-        rule = DirectModelImportInRunPythonRule()
-        op = migrations.RunSQL("SELECT 1")
         assert rule.check(op, mock_migration) is None

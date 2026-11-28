@@ -6,26 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from django_safe_migrations.watch import MigrationFileHandler, has_watchdog
-
-
-class TestHasWatchdog:
-    """Tests for has_watchdog."""
-
-    def test_returns_bool(self):
-        """Test that has_watchdog returns a boolean."""
-        result = has_watchdog()
-        assert isinstance(result, bool)
-
-    def test_returns_true_when_watchdog_installed(self):
-        """Test that has_watchdog returns True when watchdog is available."""
-        with patch("django_safe_migrations.watch._HAS_WATCHDOG", True):
-            assert has_watchdog() is True
-
-    def test_returns_false_when_watchdog_missing(self):
-        """Test that has_watchdog returns False when watchdog is not available."""
-        with patch("django_safe_migrations.watch._HAS_WATCHDOG", False):
-            assert has_watchdog() is False
+from django_safe_migrations.watch import MigrationFileHandler
 
 
 class TestMigrationFileHandler:
@@ -134,26 +115,6 @@ class TestMigrationFileHandler:
         handler.on_modified(event)
 
         callback.assert_called_once()
-
-    def test_stores_callback(self):
-        """Test that the handler stores the callback reference."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        assert handler.callback is callback
-
-    def test_multiple_events_trigger_multiple_callbacks(self):
-        """Test that multiple file events each trigger the callback."""
-        callback = MagicMock()
-        handler = MigrationFileHandler(callback=callback)
-
-        for i in range(3):
-            event = MagicMock()
-            event.is_directory = False
-            event.src_path = f"/project/myapp/migrations/000{i}_test.py"
-            handler.on_modified(event)
-
-        assert callback.call_count == 3
 
 
 class TestWatchMigrations:

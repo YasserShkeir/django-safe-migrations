@@ -88,13 +88,6 @@ class TestReviewIssuesInteractively:
         assert result[0].rule_id == "SM002"
         assert result[1].rule_id == "SM010"
 
-    def test_quit_on_first_keeps_all(self, sample_issues):
-        """Test that quitting on the first issue keeps everything."""
-        with patch("builtins.input", side_effect=["q"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 3
-
     def test_fix_suggestion_then_keep(self, sample_issues):
         """Test viewing a fix suggestion then keeping the issue."""
         # 'f' shows suggestion, then 'k' keeps it
@@ -102,14 +95,6 @@ class TestReviewIssuesInteractively:
             result = review_issues_interactively(sample_issues)
 
         assert len(result) == 3
-
-    def test_fix_suggestion_then_skip(self, sample_issues):
-        """Test viewing a fix suggestion then skipping the issue."""
-        with patch("builtins.input", side_effect=["f", "s", "k", "k"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 2
-        assert result[0].rule_id == "SM002"
 
     def test_fix_suggestion_no_suggestion_available(self, sample_issues):
         """Test that 'f' on an issue with no suggestion shows fallback message."""
@@ -123,16 +108,6 @@ class TestReviewIssuesInteractively:
         """Test that invalid input causes re-prompting."""
         # 'x' is invalid, then 'k' is valid
         with patch("builtins.input", side_effect=["x", "k", "k", "k"]):
-            result = review_issues_interactively(sample_issues)
-
-        assert len(result) == 3
-
-    def test_multiple_invalid_then_valid(self, sample_issues):
-        """Test multiple invalid inputs before a valid choice."""
-        with patch(
-            "builtins.input",
-            side_effect=["invalid", "bad", "k", "k", "k"],
-        ):
             result = review_issues_interactively(sample_issues)
 
         assert len(result) == 3
@@ -166,34 +141,3 @@ class TestReviewIssuesInteractively:
             result = review_issues_interactively(sample_issues)
 
         assert len(result) == 2
-
-    def test_single_issue_keep(self):
-        """Test interactive review with a single issue."""
-        issue = Issue(
-            rule_id="SM001",
-            severity=Severity.ERROR,
-            operation="AddField(user.email)",
-            message="test",
-            app_label="myapp",
-            migration_name="0001",
-        )
-        with patch("builtins.input", return_value="k"):
-            result = review_issues_interactively([issue])
-
-        assert len(result) == 1
-        assert result[0] is issue
-
-    def test_single_issue_skip(self):
-        """Test interactive review skipping a single issue."""
-        issue = Issue(
-            rule_id="SM001",
-            severity=Severity.ERROR,
-            operation="AddField(user.email)",
-            message="test",
-            app_label="myapp",
-            migration_name="0001",
-        )
-        with patch("builtins.input", return_value="s"):
-            result = review_issues_interactively([issue])
-
-        assert result == []

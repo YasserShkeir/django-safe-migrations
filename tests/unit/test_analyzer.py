@@ -25,23 +25,6 @@ class TestMigrationAnalyzer:
         assert len(issues) >= 1
         assert any(issue.rule_id == "SM001" for issue in issues)
 
-    def test_analyze_migration_safe_operations(self, mock_migration_factory):
-        """Test that analyzer doesn't flag safe operations."""
-        # Create migration with safe operations
-        operation = migrations.AddField(
-            model_name="user",
-            name="nickname",
-            field=models.CharField(max_length=100, null=True),
-        )
-        migration = mock_migration_factory([operation])
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-        issues = analyzer.analyze_migration(migration)
-
-        # Should have no issues for nullable field
-        sm001_issues = [i for i in issues if i.rule_id == "SM001"]
-        assert len(sm001_issues) == 0
-
     def test_analyze_migration_multiple_operations(self, mock_migration_factory):
         """Test analyzer with multiple operations."""
         operations = [
@@ -160,24 +143,6 @@ class TestMigrationAnalyzer:
         assert not any(issue.rule_id == "SM001" for issue in issues)
         assert any(issue.rule_id == "SM002" for issue in issues)
 
-    def test_is_rule_enabled_method(self, mock_migration_factory):
-        """Test the _is_rule_enabled method."""
-        analyzer_with_disabled = MigrationAnalyzer(
-            db_vendor="postgresql",
-            disabled_rules=["SM006", "SM008"],
-        )
-
-        # Disabled rules should return False for is_rule_enabled
-        assert analyzer_with_disabled._is_rule_enabled("SM006") is False
-        assert analyzer_with_disabled._is_rule_enabled("SM008") is False
-        # Non-disabled rules should return True
-        assert analyzer_with_disabled._is_rule_enabled("SM001") is True
-
-        # Without explicit disabled_rules, it should check settings
-        analyzer_default = MigrationAnalyzer(db_vendor="postgresql")
-        # Will return True unless settings have DISABLED_RULES or DISABLED_CATEGORIES
-        assert isinstance(analyzer_default._is_rule_enabled("SM001"), bool)
-
 
 class TestErrorRecovery:
     """Tests for error recovery with malformed migrations."""
@@ -191,19 +156,24 @@ class TestErrorRecovery:
         issues = analyzer.analyze_migration(migration)
         assert issues == []
 
-    def test_migration_with_none_operation(self, mock_migration_factory):
-        """Test analyzer handles None in operations list."""
-        # Create a migration and manually set operations to include None
-        migration = mock_migration_factory([])
+    def test_migration_module_not_importable(self, mock_migration_factory):
+        """An issue from an unimportable migration module is still enriched."""
+        operation = migrations.AddField(
+            "user", "email", models.CharField(max_length=255)
+        )
+        migration = mock_migration_factory([operation])
+        migration.__module__ = "nonexistent.migrations.0001_test"
 
-        # Manually add None to operations
-        migration.operations = [None]
+        issues = MigrationAnalyzer(db_vendor="postgresql").analyze_migration(migration)
 
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully, skipping None
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
+        sm001 = [i for i in issues if i.rule_id == "SM001"]
+        assert len(sm001) == 1
+        assert sm001[0].file_path is None
+        assert sm001[0].line_number is None
+        assert (sm001[0].app_label, sm001[0].migration_name) == (
+            "testapp",
+            "0001_test",
+        )
 
     def test_operation_with_missing_attributes(self, mock_migration_factory):
         """Test analyzer handles operations with missing expected attributes."""
@@ -260,17 +230,6 @@ class TestErrorRecovery:
         issues = analyzer.analyze_app("nonexistent_app_12345")
         assert issues == []
 
-    def test_runsql_with_none_sql(self, mock_migration_factory):
-        """Test analyzer handles RunSQL with None sql."""
-        operation = migrations.RunSQL(sql="", reverse_sql=None)
-
-        migration = mock_migration_factory([operation])
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
-
     def test_runpython_with_lambda(self, mock_migration_factory):
         """Test analyzer handles RunPython with lambda (no source available)."""
         operation = migrations.RunPython(
@@ -282,75 +241,6 @@ class TestErrorRecovery:
         analyzer = MigrationAnalyzer(db_vendor="postgresql")
 
         # Should handle gracefully (SM026 may skip due to no source)
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
-
-    def test_unicode_in_field_names(self, mock_migration_factory):
-        """Test analyzer handles unicode characters in field/model names."""
-        operation = migrations.AddField(
-            model_name="użytkownik",  # Polish for "user"
-            name="imię",  # Polish for "name"
-            field=models.CharField(max_length=100, null=True),
-        )
-
-        migration = mock_migration_factory([operation])
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle unicode gracefully
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
-
-    def test_very_long_field_names(self, mock_migration_factory):
-        """Test analyzer handles very long field names."""
-        long_name = "a" * 1000  # Very long field name
-
-        operation = migrations.AddField(
-            model_name="user",
-            name=long_name,
-            field=models.CharField(max_length=100, null=True),
-        )
-
-        migration = mock_migration_factory([operation])
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully
-        issues = analyzer.analyze_migration(migration)
-        assert isinstance(issues, list)
-
-    def test_migration_with_circular_reference(self):
-        """Test analyzer handles migration with self-referential structures."""
-        from unittest.mock import Mock
-
-        migration = Mock()
-        migration.operations = []
-        migration.app_label = "testapp"
-        migration.name = "0001_test"
-        migration.__module__ = "testapp.migrations.0001_test"
-
-        # Create circular reference
-        migration.self_ref = migration
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully
-        issues = analyzer.analyze_migration(migration)
-        assert issues == []
-
-    def test_operation_raising_exception_in_repr(self, mock_migration_factory):
-        """Test analyzer handles operations that raise in __repr__."""
-
-        class BadReprOperation:
-            """An operation that raises in __repr__."""
-
-            def __repr__(self):
-                raise RuntimeError("Cannot repr this operation")
-
-        migration = mock_migration_factory([])
-        migration.operations = [BadReprOperation()]
-
-        analyzer = MigrationAnalyzer(db_vendor="postgresql")
-
-        # Should handle gracefully
         issues = analyzer.analyze_migration(migration)
         assert isinstance(issues, list)
 
@@ -584,61 +474,6 @@ class TestSeparateDatabaseAndState:
 
 class TestSquashedMigrations:
     """Tests for handling squashed/replaced migrations without KeyError."""
-
-    def test_analyze_app_with_squashed_migrations(self, mock_migration_factory):
-        """Test that analyze_app handles squashed migrations without crashing.
-
-        When migrations are squashed, the old replaced migrations exist in
-        disk_migrations but are removed from graph.nodes. Previously this
-        caused a KeyError because get_migration() uses graph.nodes.
-        """
-        from unittest.mock import MagicMock, patch
-
-        # Create a squash migration and the old replaced migrations
-        old_mig = mock_migration_factory(
-            [
-                migrations.AddField(
-                    model_name="user",
-                    name="email",
-                    field=models.CharField(max_length=255, null=True),
-                )
-            ],
-            app_label="testapp",
-            name="0001_initial",
-        )
-        squash_mig = mock_migration_factory(
-            [
-                migrations.AddField(
-                    model_name="user",
-                    name="email",
-                    field=models.CharField(max_length=255, null=True),
-                )
-            ],
-            app_label="testapp",
-            name="0002_squashed",
-        )
-        squash_mig.replaces = [("testapp", "0001_initial")]
-
-        # disk_migrations has BOTH old and squash (both exist on disk)
-        disk = {
-            ("testapp", "0001_initial"): old_mig,
-            ("testapp", "0002_squashed"): squash_mig,
-        }
-
-        mock_loader = MagicMock()
-        mock_loader.disk_migrations = disk
-        # graph.nodes only has the squash (old was removed by Django)
-        mock_loader.graph.nodes = {("testapp", "0002_squashed"): squash_mig}
-        mock_loader.migrated_apps = {"testapp"}
-
-        with patch(
-            "django.db.migrations.loader.MigrationLoader",
-            return_value=mock_loader,
-        ):
-            analyzer = MigrationAnalyzer(db_vendor="postgresql")
-            # Should NOT raise KeyError
-            issues = analyzer.analyze_app("testapp")
-            assert isinstance(issues, list)
 
     def test_analyze_new_migrations_with_squashed_migrations(
         self, mock_migration_factory

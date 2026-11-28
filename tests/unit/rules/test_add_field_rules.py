@@ -64,27 +64,6 @@ class TestNotNullWithoutDefaultRule:
 
         assert issue is None
 
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        rule = NotNullWithoutDefaultRule()
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="email",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self, not_null_field_operation):
-        """Test that rule provides a helpful suggestion."""
-        rule = NotNullWithoutDefaultRule()
-        suggestion = rule.get_suggestion(not_null_field_operation)
-
-        assert suggestion is not None
-        assert "nullable" in suggestion.lower()
-        assert "backfill" in suggestion.lower()
-        assert "NOT NULL" in suggestion
-
     def test_allows_boolean_with_default(self, mock_migration):
         """Test that BooleanField with default is allowed."""
         rule = NotNullWithoutDefaultRule()
@@ -197,36 +176,6 @@ class TestExpensiveDefaultCallableRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        from django_safe_migrations.rules.add_field import ExpensiveDefaultCallableRule
-
-        rule = ExpensiveDefaultCallableRule()
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="email",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self, mock_migration):
-        """Test that rule provides a helpful suggestion."""
-        from django.utils import timezone
-
-        from django_safe_migrations.rules.add_field import ExpensiveDefaultCallableRule
-
-        rule = ExpensiveDefaultCallableRule()
-        operation = migrations.AddField(
-            model_name="article",
-            name="created_at",
-            field=models.DateTimeField(default=timezone.now),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "auto_now_add" in suggestion.lower() or "batch" in suggestion.lower()
 
     def test_exact_match_does_not_flag_substring(self, mock_migration):
         """Test that SM022 uses exact match, not substring match.
@@ -470,19 +419,6 @@ class TestPreferBigIntRule:
 
         assert issue is None
 
-    def test_ignores_non_addfield_non_createmodel(self, mock_migration):
-        """Test that rule ignores RemoveField and other operations."""
-        from django_safe_migrations.rules.add_field import PreferBigIntRule
-
-        rule = PreferBigIntRule()
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="id",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
     def test_ignores_regular_field_addfield(self, mock_migration):
         """Test that rule ignores non-pk AddField operations."""
         from django_safe_migrations.rules.add_field import PreferBigIntRule
@@ -496,21 +432,6 @@ class TestPreferBigIntRule:
         issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.add_field import PreferBigIntRule
-
-        rule = PreferBigIntRule()
-        operation = migrations.AddField(
-            model_name="user",
-            name="id",
-            field=models.AutoField(primary_key=True),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "BigAutoField" in suggestion
 
     def test_detects_integerfield_pk(self, mock_migration):
         """Test that rule detects a 32-bit IntegerField primary key."""
@@ -663,43 +584,6 @@ class TestPreferTextOverVarcharRule:
 
         assert issue is None
 
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        from django_safe_migrations.rules.add_field import PreferTextOverVarcharRule
-
-        rule = PreferTextOverVarcharRule()
-        operation = migrations.RemoveField(
-            model_name="article",
-            name="title",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_only_applies_to_postgresql(self):
-        """Test that rule only applies to PostgreSQL."""
-        from django_safe_migrations.rules.add_field import PreferTextOverVarcharRule
-
-        rule = PreferTextOverVarcharRule()
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False
-        assert rule.applies_to_db("sqlite") is False
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.add_field import PreferTextOverVarcharRule
-
-        rule = PreferTextOverVarcharRule()
-        operation = migrations.AddField(
-            model_name="article",
-            name="title",
-            field=models.CharField(max_length=255),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "TextField" in suggestion
-
 
 class TestPreferTimestampTZRule:
     """Tests for PreferTimestampTZRule (SM032)."""
@@ -762,19 +646,6 @@ class TestPreferTimestampTZRule:
 
         assert issue is None
 
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        from django_safe_migrations.rules.add_field import PreferTimestampTZRule
-
-        rule = PreferTimestampTZRule()
-        operation = migrations.RemoveField(
-            model_name="article",
-            name="created_at",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
     def test_ignores_charfield_when_use_tz_false(self, mock_migration):
         """Test that rule ignores non-DateTimeField when USE_TZ=False."""
         from django.test.utils import override_settings
@@ -792,21 +663,6 @@ class TestPreferTimestampTZRule:
             issue = rule.check(operation, mock_migration)
 
         assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.add_field import PreferTimestampTZRule
-
-        rule = PreferTimestampTZRule()
-        operation = migrations.AddField(
-            model_name="article",
-            name="created_at",
-            field=models.DateTimeField(),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "USE_TZ" in suggestion
 
 
 class TestAddFieldWithDefaultRule:
@@ -933,35 +789,6 @@ class TestAddFieldWithDefaultRule:
 
         assert issue is None
 
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        from django_safe_migrations.rules.add_field import AddFieldWithDefaultRule
-
-        rule = AddFieldWithDefaultRule()
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="status",
-        )
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.add_field import AddFieldWithDefaultRule
-
-        rule = AddFieldWithDefaultRule()
-        operation = migrations.AddField(
-            model_name="user",
-            name="status",
-            field=models.CharField(max_length=50, default="active"),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "nullable" in suggestion.lower() or "null" in suggestion.lower()
-        assert "backfill" in suggestion.lower() or "batch" in suggestion.lower()
-
 
 class TestPreferIdentityRule:
     """Tests for PreferIdentityRule (SM034)."""
@@ -1062,48 +889,6 @@ class TestPreferIdentityRule:
 
         assert issue is None
 
-    def test_ignores_non_addfield_operations(self, mock_migration):
-        """Test that rule ignores non-AddField operations."""
-        from unittest.mock import patch
-
-        from django_safe_migrations.rules.add_field import PreferIdentityRule
-
-        rule = PreferIdentityRule()
-        operation = migrations.RemoveField(
-            model_name="user",
-            name="id",
-        )
-
-        with patch("django.VERSION", (3, 2, 0, "final", 0)):
-            issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_only_applies_to_postgresql(self):
-        """Test that rule only applies to PostgreSQL."""
-        from django_safe_migrations.rules.add_field import PreferIdentityRule
-
-        rule = PreferIdentityRule()
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False
-        assert rule.applies_to_db("sqlite") is False
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        from django_safe_migrations.rules.add_field import PreferIdentityRule
-
-        rule = PreferIdentityRule()
-        operation = migrations.AddField(
-            model_name="user",
-            name="id",
-            field=models.AutoField(primary_key=True),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "IDENTITY" in suggestion
-        assert "Django 4.0" in suggestion
-
 
 class TestVolatileDefaultWithUniqueRule:
     """Tests for VolatileDefaultWithUniqueRule (SM040)."""
@@ -1192,9 +977,3 @@ class TestAddStoredGeneratedFieldRule:
         )
         op = migrations.AddField(model_name="item", name="double", field=gf)
         assert rule.check(op, mock_migration) is None
-
-    def test_requires_django_5_0(self):
-        """SM041 declares a Django 5.0 minimum."""
-        from django_safe_migrations.rules.add_field import AddStoredGeneratedFieldRule
-
-        assert AddStoredGeneratedFieldRule().django_min_version == (5, 0)

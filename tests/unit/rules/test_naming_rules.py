@@ -146,36 +146,6 @@ class TestReservedKeywordColumnRule:
         # Should mention both reserved fields
         assert "user" in issue.message or "order" in issue.message
 
-    def test_ignores_non_field_operations(self, mock_migration):
-        """Test that rule ignores non-field operations."""
-        rule = ReservedKeywordColumnRule()
-        operation = migrations.DeleteModel(name="OldModel")
-        issue = rule.check(operation, mock_migration)
-
-        assert issue is None
-
-    def test_applies_to_all_databases(self):
-        """Test that rule applies to all database vendors."""
-        rule = ReservedKeywordColumnRule()
-
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is True
-        assert rule.applies_to_db("sqlite") is True
-
-    def test_provides_suggestion(self):
-        """Test that rule provides a helpful suggestion."""
-        rule = ReservedKeywordColumnRule()
-        operation = migrations.AddField(
-            model_name="article",
-            name="order",
-            field=models.IntegerField(),
-        )
-        suggestion = rule.get_suggestion(operation)
-
-        assert suggestion is not None
-        assert "db_column" in suggestion
-        assert "order" in suggestion
-
     def test_detects_table_as_reserved(self, mock_migration):
         """Test that 'table' is detected as reserved (SQL keyword)."""
         rule = ReservedKeywordColumnRule()

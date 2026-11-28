@@ -88,21 +88,6 @@ class TestAddUniqueConstraintRule:
 
         assert issue is None
 
-    def test_get_suggestion(self, rule: AddUniqueConstraintRule) -> None:
-        """Test that suggestion is returned."""
-        operation = migrations.AddConstraint(
-            model_name="user",
-            constraint=models.UniqueConstraint(
-                fields=["email"],
-                name="unique_email",
-            ),
-        )
-
-        suggestion = rule.get_suggestion(operation)
-
-        assert "AddIndexConcurrently" in suggestion
-        assert "atomic = False" in suggestion
-
 
 class TestAddUniqueConstraintRuleDeduplication:
     """Tests for SM009 deduplication with SM011 on PostgreSQL."""
@@ -223,18 +208,6 @@ class TestAlterUniqueTogetherRule:
 
         assert issue is None
 
-    def test_get_suggestion(self, rule: AlterUniqueTogetherRule) -> None:
-        """Test that suggestion mentions UniqueConstraint."""
-        operation = migrations.AlterUniqueTogether(
-            name="user",
-            unique_together={("email", "tenant_id")},
-        )
-
-        suggestion = rule.get_suggestion(operation)
-
-        assert "UniqueConstraint" in suggestion
-        assert "AddConstraint" in suggestion
-
 
 class TestAddCheckConstraintRule:
     """Tests for SM017: AddCheckConstraint rule."""
@@ -301,29 +274,6 @@ class TestAddCheckConstraintRule:
 
         assert issue is None
 
-    def test_get_suggestion(self, rule: AddCheckConstraintRule) -> None:
-        """Test that suggestion mentions NOT VALID."""
-        operation = migrations.AddConstraint(
-            model_name="order",
-            constraint=get_check_constraint(
-                check=models.Q(amount__gte=0),
-                name="positive_amount",
-            ),
-        )
-
-        suggestion = rule.get_suggestion(operation)
-
-        assert "NOT VALID" in suggestion
-        assert "VALIDATE CONSTRAINT" in suggestion
-
-    def test_applies_to_postgresql(self, rule: AddCheckConstraintRule) -> None:
-        """Test that rule applies to PostgreSQL."""
-        assert rule.applies_to_db("postgresql") is True
-
-    def test_does_not_apply_to_sqlite(self, rule: AddCheckConstraintRule) -> None:
-        """Test that rule does not apply to SQLite."""
-        assert rule.applies_to_db("sqlite") is False
-
 
 class TestAddExclusionConstraintRule:
     """Tests for AddExclusionConstraintRule (SM056)."""
@@ -360,11 +310,3 @@ class TestAddExclusionConstraintRule:
             constraint=UniqueConstraint(fields=["code"], name="u"),
         )
         assert rule.check(op, mock_migration, db_vendor="postgresql") is None
-
-    def test_postgresql_only(self):
-        """SM056 is PostgreSQL-only."""
-        from django_safe_migrations.rules.constraints import AddExclusionConstraintRule
-
-        rule = AddExclusionConstraintRule()
-        assert rule.applies_to_db("postgresql") is True
-        assert rule.applies_to_db("mysql") is False

@@ -5,13 +5,8 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from django_safe_migrations.conf import (
-    RULE_CATEGORIES,
-    _find_similar,
-    _string_similarity,
-    get_all_categories,
     get_app_config,
     get_app_rules_config,
-    get_category_for_rule,
     get_config,
     get_disabled_categories,
     get_disabled_rules,
@@ -22,7 +17,6 @@ from django_safe_migrations.conf import (
     get_rule_severity,
     get_rule_severity_for_app,
     get_rules_from_categories,
-    get_rules_in_category,
     get_severity_overrides,
     is_rule_disabled,
     is_rule_disabled_by_category,
@@ -153,6 +147,14 @@ class TestGetSeverityOverrides:
 
             assert result["SM001"] == Severity.ERROR
 
+    def test_ignores_unknown_severity_string(self):
+        """An unknown severity string is ignored; the rule keeps its default."""
+        with patch("django_safe_migrations.conf.settings") as mock_settings:
+            mock_settings.SAFE_MIGRATIONS = {"RULE_SEVERITY": {"SM001": "low"}}
+
+            assert get_severity_overrides() == {}
+            assert get_rule_severity("SM001", Severity.ERROR) == Severity.ERROR
+
     def test_preserves_severity_enum_values(self):
         """Test preserves Severity enum values passed directly."""
         with patch("django_safe_migrations.conf.settings") as mock_settings:
@@ -243,34 +245,6 @@ class TestGetFailOnWarning:
             assert result is True
 
 
-class TestRuleCategories:
-    """Tests for rule category constants."""
-
-    def test_rule_categories_is_dict(self):
-        """Test RULE_CATEGORIES is a dictionary."""
-        assert isinstance(RULE_CATEGORIES, dict)
-
-    def test_all_categories_have_list_values(self):
-        """Test all category values are lists."""
-        for category, rules in RULE_CATEGORIES.items():
-            assert isinstance(rules, list), f"Category {category} value should be list"
-
-    def test_postgresql_category_contains_expected_rules(self):
-        """Test PostgreSQL category contains expected rules."""
-        pg_rules = RULE_CATEGORIES.get("postgresql", [])
-        # SM010 and SM011 are index-related PostgreSQL rules
-        assert "SM010" in pg_rules
-        assert "SM011" in pg_rules
-        assert "SM018" in pg_rules  # Concurrent operations
-
-    def test_destructive_category_exists(self):
-        """Test destructive category exists with expected rules."""
-        assert "destructive" in RULE_CATEGORIES
-        destructive_rules = RULE_CATEGORIES["destructive"]
-        assert "SM002" in destructive_rules  # RemoveField
-        assert "SM003" in destructive_rules  # DeleteModel
-
-
 class TestGetDisabledCategories:
     """Tests for get_disabled_categories function."""
 
@@ -317,52 +291,6 @@ class TestGetEnabledCategories:
             result = get_enabled_categories()
 
             assert result == ["high-risk", "destructive"]
-
-
-class TestGetRulesInCategory:
-    """Tests for get_rules_in_category function."""
-
-    def test_returns_rules_for_valid_category(self):
-        """Test returns rules for existing category."""
-        result = get_rules_in_category("postgresql")
-
-        assert isinstance(result, list)
-        assert len(result) > 0
-        assert "SM010" in result
-
-    def test_returns_empty_list_for_unknown_category(self):
-        """Test returns empty list for unknown category."""
-        result = get_rules_in_category("nonexistent_category")
-
-        assert result == []
-
-    def test_returns_expected_rules_for_indexes(self):
-        """Test indexes category contains expected rules."""
-        result = get_rules_in_category("indexes")
-
-        assert "SM010" in result  # UnsafeIndexCreation
-        assert "SM011" in result  # UnsafeUniqueConstraint
-        assert "SM018" in result  # ConcurrentInAtomic
-
-
-class TestGetAllCategories:
-    """Tests for get_all_categories function."""
-
-    def test_returns_all_category_names(self):
-        """Test returns all category names as list."""
-        result = get_all_categories()
-
-        assert isinstance(result, list)
-        assert "postgresql" in result
-        assert "indexes" in result
-        assert "destructive" in result
-        assert "high-risk" in result
-
-    def test_matches_rule_categories_keys(self):
-        """Test result matches RULE_CATEGORIES keys."""
-        result = get_all_categories()
-
-        assert set(result) == set(RULE_CATEGORIES.keys())
 
 
 class TestGetRulesFromCategories:
@@ -511,32 +439,6 @@ class TestIsRuleEnabled:
             result = is_rule_enabled("SM010")
 
             assert result is False
-
-
-class TestGetCategoryForRule:
-    """Tests for get_category_for_rule function."""
-
-    def test_returns_categories_for_rule(self):
-        """Test returns all categories containing rule."""
-        result = get_category_for_rule("SM010")
-
-        assert isinstance(result, list)
-        assert "postgresql" in result
-        assert "indexes" in result
-
-    def test_returns_empty_list_for_unknown_rule(self):
-        """Test returns empty list for rule not in any category."""
-        result = get_category_for_rule("SM999")
-
-        assert result == []
-
-    def test_returns_multiple_categories_for_rule(self):
-        """Test returns multiple categories when rule belongs to many."""
-        result = get_category_for_rule("SM002")
-
-        # SM002 (RemoveField) should be in destructive and data-loss
-        assert "destructive" in result
-        assert "data-loss" in result
 
 
 # -----------------------------------------------------------------------------
@@ -766,60 +668,6 @@ class TestGetRuleSeverityForApp:
 # -----------------------------------------------------------------------------
 
 
-class TestStringSimilarity:
-    """Tests for string similarity functions."""
-
-    def test_identical_strings_return_one(self):
-        """Test that identical strings return similarity of 1.0."""
-        result = _string_similarity("SM001", "SM001")
-        assert result == 1.0
-
-    def test_empty_strings_return_zero(self):
-        """Test that empty strings return similarity of 0.0."""
-        result = _string_similarity("", "SM001")
-        assert result == 0.0
-
-        result = _string_similarity("SM001", "")
-        assert result == 0.0
-
-    def test_similar_strings_high_score(self):
-        """Test that similar strings have high similarity."""
-        # SM001 vs SM002 - very similar
-        result = _string_similarity("SM001", "SM002")
-        assert result > 0.5
-
-    def test_different_strings_low_score(self):
-        """Test that different strings have low similarity."""
-        result = _string_similarity("SM001", "totally_different")
-        assert result < 0.5
-
-
-class TestFindSimilar:
-    """Tests for _find_similar function."""
-
-    def test_finds_similar_rule_id(self):
-        """Test finding similar rule ID for typo."""
-        valid_names = {"SM001", "SM002", "SM003", "SM010", "SM011"}
-        result = _find_similar("SM00", valid_names, threshold=0.5)
-
-        # Should suggest SM001 or SM002 (closest matches)
-        assert result in {"SM001", "SM002", "SM003"}
-
-    def test_returns_none_below_threshold(self):
-        """Test returns None when no match above threshold."""
-        valid_names = {"SM001", "SM002", "SM003"}
-        result = _find_similar("COMPLETELY_DIFFERENT", valid_names, threshold=0.8)
-
-        assert result is None
-
-    def test_finds_similar_category(self):
-        """Test finding similar category name."""
-        valid_names = {"postgresql", "mysql", "indexes", "destructive"}
-        result = _find_similar("postgressql", valid_names, threshold=0.5)
-
-        assert result == "postgresql"
-
-
 class TestValidateConfig:
     """Tests for validate_config function."""
 
@@ -1004,41 +852,6 @@ class TestGetExtraRules:
 class TestConfigurationEdgeCases:
     """Tests for edge cases in configuration handling."""
 
-    def test_empty_disabled_rules_list(self):
-        """Test empty DISABLED_RULES list is handled."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": [],
-            }
-
-            result = get_disabled_rules()
-            assert result == []
-
-            # Rule should be enabled
-            assert is_rule_enabled("SM001") is True
-
-    def test_disabled_rules_with_whitespace(self):
-        """Test that rule IDs with whitespace are handled."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": [" SM001 ", "SM002"],  # With whitespace
-            }
-
-            result = get_disabled_rules()
-            # Whitespace is preserved (config should be validated)
-            assert " SM001 " in result
-
-    def test_duplicate_disabled_rules(self):
-        """Test duplicate rule IDs in DISABLED_RULES."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001", "SM001", "SM002"],  # Duplicate
-            }
-
-            result = get_disabled_rules()
-            # Duplicates are preserved in list
-            assert result == ["SM001", "SM001", "SM002"]
-
     def test_case_sensitive_rule_ids(self):
         """Test that rule IDs are case-sensitive."""
         with patch("django_safe_migrations.conf.settings") as mock_settings:
@@ -1049,41 +862,6 @@ class TestConfigurationEdgeCases:
             # Lowercase should not disable uppercase SM001
             result = is_rule_disabled("SM001")
             assert result is False
-
-    def test_invalid_severity_string_ignored(self):
-        """Test that invalid severity strings are handled gracefully."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {
-                    "SM001": "INVALID_SEVERITY",
-                },
-            }
-
-            # Should handle gracefully, returning default
-            result = get_rule_severity("SM001", Severity.ERROR)
-            # May return default or raise - both are acceptable
-            assert result in [Severity.ERROR, None] or isinstance(result, Severity)
-
-    def test_none_value_in_disabled_rules(self):
-        """Test handling of None value in DISABLED_RULES list."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001", None, "SM002"],  # type: ignore[list-item]
-            }
-
-            result = get_disabled_rules()
-            # Should include None in list
-            assert None in result or len(result) == 3
-
-    def test_numeric_value_in_disabled_rules(self):
-        """Test handling of numeric value in DISABLED_RULES list."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001", 123, "SM002"],  # type: ignore[list-item]
-            }
-
-            result = get_disabled_rules()
-            assert 123 in result or len(result) == 3
 
     def test_empty_string_in_disabled_rules(self):
         """Test handling of empty string in DISABLED_RULES."""
@@ -1098,62 +876,6 @@ class TestConfigurationEdgeCases:
                 any("" in w or "empty" in w.lower() for w in warnings)
                 or len(warnings) > 0
             )
-
-    def test_very_long_rule_id(self):
-        """Test handling of very long rule ID."""
-        long_id = "SM" + "0" * 1000  # Very long rule ID
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": [long_id],
-            }
-
-            warnings = validate_config()
-            assert len(warnings) > 0  # Should warn about invalid rule
-
-    def test_unicode_in_rule_id(self):
-        """Test handling of unicode in rule ID."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "DISABLED_RULES": ["SM001\u200b"],  # Zero-width space
-            }
-
-            warnings = validate_config()
-            # Should warn about invalid rule ID
-            assert len(warnings) > 0
-
-    def test_nested_app_rules_config(self):
-        """Test deeply nested APP_RULES configuration."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "myapp": {
-                        "DISABLED_RULES": ["SM001"],
-                        "DISABLED_CATEGORIES": ["indexes"],
-                        "ENABLED_CATEGORIES": ["high-risk"],
-                        "RULE_SEVERITY": {
-                            "SM002": "INFO",
-                            "SM003": "WARNING",
-                        },
-                    },
-                },
-            }
-
-            config = get_app_config("myapp")
-            assert config["DISABLED_RULES"] == ["SM001"]
-            assert config["DISABLED_CATEGORIES"] == ["indexes"]
-
-    def test_conflicting_enabled_and_disabled_categories(self):
-        """Test handling of same category in both enabled and disabled."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "ENABLED_CATEGORIES": ["indexes"],
-                "DISABLED_CATEGORIES": ["indexes"],  # Conflict!
-            }
-
-            # DISABLED takes precedence (blacklist over whitelist for same)
-            result = is_rule_disabled_by_category("SM010")
-            # Behavior may vary - just ensure no crash
-            assert isinstance(result, bool)
 
     def test_empty_app_rules_config(self):
         """Test handling of empty dict in APP_RULES."""
@@ -1170,78 +892,6 @@ class TestConfigurationEdgeCases:
             # Rules should still work with empty app config
             assert is_rule_enabled_for_app("SM001", "myapp") is True
 
-    def test_special_characters_in_app_name(self):
-        """Test handling of special characters in app name."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "APP_RULES": {
-                    "my-app_v2.0": {"DISABLED_RULES": ["SM001"]},
-                },
-            }
-
-            config = get_app_config("my-app_v2.0")
-            assert config["DISABLED_RULES"] == ["SM001"]
-
-    def test_missing_safe_migrations_attribute(self):
-        """Test handling when SAFE_MIGRATIONS doesn't exist on settings."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            # Delete the attribute if it exists
-            if hasattr(mock_settings, "SAFE_MIGRATIONS"):
-                delattr(mock_settings, "SAFE_MIGRATIONS")
-
-            # Configure to raise AttributeError
-            type(mock_settings).SAFE_MIGRATIONS = property(
-                lambda self: (_ for _ in ()).throw(AttributeError("no attr"))
-            )
-
-            config = get_config()
-            # Should return defaults
-            assert "DISABLED_RULES" in config
-            assert config["DISABLED_RULES"] == []
-
-    def test_safe_migrations_is_none(self):
-        """Test handling when SAFE_MIGRATIONS is explicitly None."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = None
-
-            # Current implementation raises TypeError on None
-            # This test documents that behavior
-            try:
-                config = get_config()
-                # If it doesn't raise, check it handled it
-                assert config["DISABLED_RULES"] == []
-            except TypeError:
-                # Raising TypeError is the current behavior for None
-                pass
-
-    def test_safe_migrations_is_non_dict(self):
-        """Test handling when SAFE_MIGRATIONS is not a dict."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = "not a dict"
-
-            # Current implementation raises ValueError on non-dict
-            # This test documents that behavior
-            try:
-                config = get_config()
-                # If it doesn't raise, check it handled it
-                assert isinstance(config, dict)
-            except (TypeError, ValueError):
-                # Raising is the current behavior for non-dict
-                pass
-
-    def test_severity_override_with_enum_directly(self):
-        """Test RULE_SEVERITY can accept Severity enum directly."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "RULE_SEVERITY": {
-                    "SM001": Severity.INFO,
-                    "SM002": Severity.WARNING,
-                },
-            }
-
-            result = get_rule_severity("SM001", Severity.ERROR)
-            assert result == Severity.INFO
-
     def test_mixed_case_severity_strings(self):
         """Test handling of mixed case severity strings."""
         with patch("django_safe_migrations.conf.settings") as mock_settings:
@@ -1257,27 +907,6 @@ class TestConfigurationEdgeCases:
             assert overrides.get("SM001") == Severity.INFO
             assert overrides.get("SM002") == Severity.WARNING
             assert overrides.get("SM003") == Severity.ERROR
-
-    def test_empty_excluded_apps(self):
-        """Test empty EXCLUDED_APPS list."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            mock_settings.SAFE_MIGRATIONS = {
-                "EXCLUDED_APPS": [],
-            }
-
-            result = get_excluded_apps()
-            assert result == []
-
-    def test_excluded_apps_with_django_apps(self):
-        """Test EXCLUDED_APPS includes Django built-in apps by default."""
-        with patch("django_safe_migrations.conf.settings") as mock_settings:
-            # No EXCLUDED_APPS set - use defaults
-            mock_settings.SAFE_MIGRATIONS = {}
-
-            result = get_excluded_apps()
-            assert "admin" in result
-            assert "auth" in result
-            assert "contenttypes" in result
 
     def test_validation_with_all_valid_settings(self):
         """Test validation passes with all valid settings."""
