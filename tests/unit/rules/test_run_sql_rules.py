@@ -556,6 +556,10 @@ def test_sm036(operation, expected, contains, ctx):
 
 
 SM048_CASES = [
+    silent(
+        "ignores_truncate_after_semicolon_in_string",
+        migrations.RunSQL("INSERT INTO log VALUES ('done; TRUNCATE')", ""),
+    ),
     fires(
         "flags_truncate",
         migrations.RunSQL("TRUNCATE TABLE users", reverse_sql=migrations.RunSQL.noop),
@@ -591,6 +595,21 @@ def test_sm050(operation, expected, contains, ctx):
 
 
 SM049_CASES = [
+    # Regression: BEGIN/END inside a dollar-quoted PL/pgSQL body is not
+    # transaction control.
+    silent(
+        "allows_plpgsql_function_body",
+        migrations.RunSQL(
+            "CREATE FUNCTION touch() RETURNS trigger AS $$ "
+            "DECLARE ts timestamptz; BEGIN NEW.updated := now(); RETURN NEW; END; "
+            "$$ LANGUAGE plpgsql;",
+            "DROP FUNCTION touch()",
+        ),
+    ),
+    silent(
+        "allows_begin_inside_string_literal",
+        migrations.RunSQL("INSERT INTO log VALUES ('step; BEGIN')", ""),
+    ),
     fires(
         "flags_begin_in_atomic", migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT")
     ),

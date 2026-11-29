@@ -14,12 +14,59 @@ if TYPE_CHECKING:
     from django.db.migrations.operations.base import Operation
 
 
+_DOLLAR_TAG = re.compile(r"\$([A-Za-z_][A-Za-z_0-9]*)?\$")
+
+
+def _split_on_semicolons(sql: str) -> list[str]:
+    """Split SQL text on statement-ending semicolons.
+
+    Semicolons inside single-quoted strings (with ``''`` escapes),
+    double-quoted identifiers, dollar-quoted bodies (``$$ ... $$``,
+    ``$tag$ ... $tag$``, as in PL/pgSQL functions), ``--`` line comments and
+    ``/* */`` block comments do not end a statement. Text, comments included,
+    is otherwise kept as written.
+    """
+    pieces: list[str] = []
+    start = 0
+    i = 0
+    n = len(sql)
+    while i < n:
+        char = sql[i]
+        if char == "'" or char == '"':
+            i += 1
+            while i < n:
+                if sql[i] == char:
+                    if i + 1 < n and sql[i + 1] == char:  # doubled quote escape
+                        i += 2
+                        continue
+                    break
+                i += 1
+        elif char == "$":
+            tag = _DOLLAR_TAG.match(sql, i)
+            if tag:
+                end = sql.find(tag.group(0), tag.end())
+                i = n if end == -1 else end + len(tag.group(0)) - 1
+        elif sql.startswith("--", i):
+            newline = sql.find("\n", i)
+            i = n if newline == -1 else newline
+        elif sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            i = n if end == -1 else end + 1
+        elif char == ";":
+            pieces.append(sql[start:i])
+            start = i + 1
+        i += 1
+    pieces.append(sql[start:])
+    return pieces
+
+
 def _split_sql_statements(sql: object) -> list[str]:
     """Return the individual SQL statements of a ``RunSQL.sql`` value, in order.
 
     ``RunSQL.sql`` may be a single string, a list/tuple of strings, or a list
-    of ``(sql, params)`` tuples. Multi-statement strings are split on ``;``.
-    Element/statement order is preserved so callers can reason about ordering.
+    of ``(sql, params)`` tuples. Multi-statement strings are split on ``;``
+    outside strings, dollar-quoted bodies and comments. Element/statement order
+    is preserved so callers can reason about ordering.
     """
     raw_chunks: list[str] = []
     if isinstance(sql, (list, tuple)):
@@ -33,7 +80,7 @@ def _split_sql_statements(sql: object) -> list[str]:
 
     statements: list[str] = []
     for chunk in raw_chunks:
-        for stmt in chunk.split(";"):
+        for stmt in _split_on_semicolons(chunk):
             stmt = stmt.strip()
             if stmt:
                 statements.append(stmt)
