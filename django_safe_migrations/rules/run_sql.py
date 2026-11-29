@@ -462,6 +462,42 @@ migrations.RunPython(
 """
 
 
+# A '{...}' literal that is a JSON path or array is data, not a format
+# placeholder: after a jsonb path operator (#>, #>>, #-), before a cast
+# ('{a,b}'::text[]), or as an argument of a json/jsonb function such as
+# jsonb_set(data, '{address}', ...).
+_PATH_LITERAL = re.compile(r"'\{[^']*\}'")
+_AFTER_PATH_OPERATOR = re.compile(r"(#>>|#>|#-)(\s*)'\{[^']*\}'")
+_BEFORE_CAST = re.compile(r"'\{[^']*\}'(?=\s*::)")
+_JSON_FUNCTION = re.compile(r"\bjsonb?_\w+\s*\(", re.IGNORECASE)
+
+
+def _strip_json_path_literals(sql: str) -> str:
+    """Blank out '{...}' literals that are JSON paths or array literals."""
+    sql = _AFTER_PATH_OPERATOR.sub(lambda m: f"{m.group(1)}{m.group(2)}''", sql)
+    sql = _BEFORE_CAST.sub("''", sql)
+    out: list[str] = []
+    pos = 0
+    for match in _JSON_FUNCTION.finditer(sql):
+        if match.start() < pos:
+            continue
+        depth, end, quoted = 1, match.end(), False
+        while end < len(sql) and depth:
+            char = sql[end]
+            if char == "'":
+                quoted = not quoted
+            elif not quoted and char == "(":
+                depth += 1
+            elif not quoted and char == ")":
+                depth -= 1
+            end += 1
+        out.append(sql[pos : match.end()])
+        out.append(_PATH_LITERAL.sub("''", sql[match.end() : end]))
+        pos = end
+    out.append(sql[pos:])
+    return "".join(out)
+
+
 class SQLInjectionPatternRule(BaseRule):
     """Detect potential SQL injection patterns in RunSQL.
 
@@ -516,14 +552,18 @@ class SQLInjectionPatternRule(BaseRule):
         if not isinstance(operation, migrations.RunSQL):
             return None
 
-        # Get the SQL string(s)
+        # Get the SQL string(s). A ``(sql, params)`` element is the
+        # parameterised form: its placeholders are what prevents injection.
         sql = getattr(operation, "sql", "")
-
-        # Handle case where sql is a list of statements
         if isinstance(sql, (list, tuple)):
-            sql_str = " ".join(str(s) for s in sql)
+            sql_str = " ".join(
+                str(element)
+                for element in sql
+                if not (isinstance(element, (list, tuple)) and len(element) == 2)
+            )
         else:
             sql_str = str(sql)
+        sql_str = _strip_json_path_literals(sql_str)
 
         # Check for dangerous patterns
         for pattern, description in self.DANGEROUS_PATTERNS:

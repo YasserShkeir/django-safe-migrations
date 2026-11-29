@@ -229,6 +229,42 @@ def test_sm016(operation, expected, contains, ctx):
 
 
 SM024_CASES = [
+    # Regressions: the (sql, params) form is the safe, parameterised one.
+    silent(
+        "allows_sql_params_tuple",
+        migrations.RunSQL(
+            [("UPDATE app_item SET status = %s WHERE status = %s", ["a", "b"])],
+            migrations.RunSQL.noop,
+        ),
+    ),
+    # '{...}' JSON paths and array literals are data.
+    silent(
+        "allows_jsonb_set_path",
+        migrations.RunSQL(
+            "UPDATE app_user SET data = jsonb_set(data, '{address}', "
+            "to_jsonb(city)) WHERE city IS NOT NULL",
+            "",
+        ),
+    ),
+    silent(
+        "allows_jsonb_path_operator",
+        migrations.RunSQL("SELECT data #>> '{address}' FROM app_user", ""),
+    ),
+    silent(
+        "allows_array_literal_cast",
+        migrations.RunSQL("UPDATE app_user SET tags = '{admin}'::text[]", ""),
+    ),
+    fires(
+        "flags_format_placeholder_in_quotes",
+        migrations.RunSQL("SELECT * FROM t WHERE name = '{name}'", ""),
+    ),
+    fires(
+        "flags_plain_string_next_to_params_tuple",
+        migrations.RunSQL(
+            [("UPDATE t SET a = %s", [1]), "DELETE FROM t WHERE id = %s"],
+            migrations.RunSQL.noop,
+        ),
+    ),
     fires(
         "detects_percent_s_formatting",
         migrations.RunSQL(
