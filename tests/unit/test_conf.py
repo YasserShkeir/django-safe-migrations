@@ -10,6 +10,7 @@ from django.test import override_settings
 
 from django_safe_migrations import conf
 from django_safe_migrations.conf import (
+    DEFAULTS,
     RULE_CATEGORIES,
     get_app_config,
     get_app_rules_config,
@@ -279,9 +280,60 @@ VALIDATION = [
             "EXCLUDED_APPS": ["admin", "auth"],
             "FAIL_ON_WARNING": True,
             "EXTRA_RULES": [],
+            "DATABASE_VENDOR": "postgresql",
+            "WARNINGS_AS_ERRORS": ["SM002", "RV001"],
+            "BLOCK_UNSAFE": True,
+            "BASELINE": ".migration-baseline.json",
+            "LINT_ON_MAKEMIGRATIONS": False,
         },
         [],
         id="valid_every_key",
+    ),
+    pytest.param({"DISABLED_RULES": ["RV001"]}, [], id="reverse_rule_disabled"),
+    pytest.param(
+        {"DISABLE_RULES": ["SM001"]},
+        [("setting", "DISABLE_RULES", "did you mean 'DISABLED_RULES'")],
+        id="unknown_setting",
+    ),
+    pytest.param(
+        {"DISABLED_RULES": "SM0010"},
+        [("DISABLED_RULES", "should be a list", "'SM0010'")],
+        id="string_instead_of_list",
+    ),
+    pytest.param(
+        {"RULE_SEVERITY": ["SM001"]},
+        [("RULE_SEVERITY", "should be a dict")],
+        id="list_instead_of_dict",
+    ),
+    pytest.param(
+        {"RULE_SEVERITY": {"SM001": "low"}},
+        [("invalid severity", "SM001", "'low'")],
+        id="invalid_severity",
+    ),
+    pytest.param(
+        {"RULE_SEVERITY": {"RV001": "INFO"}},
+        [("RV001", "reverse-safety", "ignored")],
+        id="reverse_rule_severity",
+    ),
+    pytest.param(
+        {"WARNINGS_AS_ERRORS": ["SM999"]},
+        [("SM999", "WARNINGS_AS_ERRORS")],
+        id="unknown_rule_in_warnings_as_errors",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": {"DISABLE_RULES": ["SM001"]}}},
+        [("DISABLE_RULES", "myapp", "did you mean 'DISABLED_RULES'")],
+        id="app_unknown_setting",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": {"RULE_SEVERITY": {"SM001": "fatal"}}}},
+        [("invalid severity", "myapp", "'fatal'")],
+        id="app_invalid_severity",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": {"DISABLED_RULES": "SM001"}}},
+        [("myapp", "DISABLED_RULES", "should be a list")],
+        id="app_string_instead_of_list",
     ),
     pytest.param(
         {"DISABLED_RULES": ["SM999"]}, [("SM999", "DISABLED_RULES")], id="unknown_rule"
@@ -337,6 +389,19 @@ def test_validate_config(config, expected):
     for parts in expected:
         match = next(w for w in remaining if all(p.lower() in w for p in parts))
         remaining.remove(match)
+
+
+@pytest.mark.parametrize("value", [None, {}])
+def test_safe_migrations_none_means_no_configuration(value):
+    """Regression: ``SAFE_MIGRATIONS = None`` raised TypeError."""
+    with override_settings(SAFE_MIGRATIONS=value):
+        assert get_config() == DEFAULTS
+        assert validate_config() == []
+
+
+def test_safe_migrations_not_a_dict_warns():
+    with override_settings(SAFE_MIGRATIONS=[("DISABLED_RULES", ["SM001"])]):
+        assert any("should be a dict" in w for w in validate_config())
 
 
 @override_settings(SAFE_MIGRATIONS={"DISABLED_RULES": ["SM999"]})

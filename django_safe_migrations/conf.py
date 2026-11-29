@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from typing import Any, Optional
 
@@ -233,7 +234,8 @@ def get_config() -> dict[str, Any]:
         A dictionary with all configuration values, using defaults
         for any values not specified in settings.
     """
-    user_config = getattr(settings, "SAFE_MIGRATIONS", {})
+    # ``SAFE_MIGRATIONS = None`` means "no configuration".
+    user_config = getattr(settings, "SAFE_MIGRATIONS", None) or {}
 
     # Precedence: defaults < pyproject.toml < Django settings.
     config = DEFAULTS.copy()
@@ -694,120 +696,190 @@ def _find_similar(
     return matches[0] if matches else None
 
 
+_LIST_KEYS = (
+    "DISABLED_RULES",
+    "DISABLED_CATEGORIES",
+    "ENABLED_CATEGORIES",
+    "EXCLUDED_APPS",
+    "EXTRA_RULES",
+    "WARNINGS_AS_ERRORS",
+)
+_DICT_KEYS = ("RULE_SEVERITY", "APP_RULES")
+_APP_KEYS = (
+    "DISABLED_RULES",
+    "DISABLED_CATEGORIES",
+    "ENABLED_CATEGORIES",
+    "RULE_SEVERITY",
+)
+
+
+def _unknown(values: Any, valid: set[str], label: str) -> list[str]:
+    """Return one warning per value in ``values`` that is not in ``valid``.
+
+    Args:
+        values: The configured values.
+        valid: The accepted values.
+        label: The setting's name in the message (e.g. "rule ID in DISABLED_RULES").
+    """
+    warnings = []
+    for value in values:
+        if value not in valid:
+            msg = f"Unknown {label}: '{value}'"
+            suggestion = _find_similar(str(value), valid)
+            if suggestion:
+                msg += f". Did you mean '{suggestion}'?"
+            warnings.append(msg)
+    return warnings
+
+
+def _wrong_type(config: Any, key: str, label: str) -> Optional[str]:
+    """Return a warning if ``config[key]`` has the wrong container type."""
+    if key not in config:
+        return None
+    value = config[key]
+    if key in _DICT_KEYS and not isinstance(value, Mapping):
+        return f"{label} should be a dict, got {type(value).__name__}"
+    if key in _LIST_KEYS and (
+        isinstance(value, (str, bytes)) or not isinstance(value, Iterable)
+    ):
+        return (
+            f"{label} should be a list, got {type(value).__name__} ({value!r}); "
+            'for example ["SM001", "SM002"]'
+        )
+    return None
+
+
+def _severity_warnings(severities: Any, label: str, valid_ids: set[str]) -> list[str]:
+    """Check a RULE_SEVERITY mapping: rule IDs and severity values."""
+    from django_safe_migrations.reverse import REVERSE_RULE_IDS
+
+    warnings = []
+    for rule_id, value in severities.items():
+        if rule_id in REVERSE_RULE_IDS:
+            warnings.append(
+                f"{label} cannot change reverse-safety rules yet: '{rule_id}' is "
+                "ignored (DISABLED_RULES can turn it off)"
+            )
+            continue
+        warnings.extend(_unknown([rule_id], valid_ids, f"rule ID in {label}"))
+        if _parse_severity(value) is None:
+            warnings.append(
+                f"Invalid severity in {label} for '{rule_id}': {value!r}. "
+                "Use ERROR, WARNING or INFO; it is ignored"
+            )
+    return warnings
+
+
 def validate_config() -> list[str]:
     """Validate the SAFE_MIGRATIONS configuration.
 
     Checks for:
-    - Invalid rule IDs in DISABLED_RULES
+    - Unknown settings (e.g. ``DISABLE_RULES``), at the top level and in
+      APP_RULES entries
+    - Settings of the wrong type (a string where a list is expected, ...)
+    - Invalid rule IDs in DISABLED_RULES, RULE_SEVERITY and WARNINGS_AS_ERRORS
+    - Invalid severity values in RULE_SEVERITY
     - Invalid category names in DISABLED_CATEGORIES and ENABLED_CATEGORIES
-    - Invalid rule IDs in RULE_SEVERITY
     - Invalid app configurations in APP_RULES
+
+    Reverse-safety rule IDs (``RV001``...) are valid in DISABLED_RULES and
+    WARNINGS_AS_ERRORS.
 
     Returns:
         A list of warning messages for any invalid configuration values.
         Empty list if configuration is valid.
     """
     # Import here to avoid circular import
+    from django_safe_migrations.reverse import REVERSE_RULE_IDS
     from django_safe_migrations.rules import get_all_rule_ids
 
     warnings: list[str] = []
+    raw = getattr(settings, "SAFE_MIGRATIONS", None)
+    if raw is not None and not isinstance(raw, Mapping):
+        warnings.append(f"SAFE_MIGRATIONS should be a dict, got {type(raw).__name__}")
     config = get_config()
 
-    valid_rule_ids = get_all_rule_ids()
-    valid_categories = set(RULE_CATEGORIES.keys())
+    rule_ids = get_all_rule_ids()
+    any_rule_ids = rule_ids | set(REVERSE_RULE_IDS)
+    categories = set(RULE_CATEGORIES.keys())
 
-    # Validate global DISABLED_RULES
-    for rule_id in config.get("DISABLED_RULES", []):
-        if rule_id not in valid_rule_ids:
-            suggestion = _find_similar(rule_id, valid_rule_ids)
-            msg = f"Unknown rule ID in DISABLED_RULES: '{rule_id}'"
-            if suggestion:
-                msg += f". Did you mean '{suggestion}'?"
-            warnings.append(msg)
+    warnings.extend(
+        _unknown([k for k in config if k not in DEFAULTS], set(DEFAULTS), "setting")
+    )
 
-    # Validate global DISABLED_CATEGORIES
-    for category in config.get("DISABLED_CATEGORIES", []):
-        if category not in valid_categories:
-            suggestion = _find_similar(category, valid_categories)
-            msg = f"Unknown category in DISABLED_CATEGORIES: '{category}'"
-            if suggestion:
-                msg += f". Did you mean '{suggestion}'?"
-            warnings.append(msg)
+    broken = set()
+    for key in _LIST_KEYS + _DICT_KEYS:
+        problem = _wrong_type(config, key, key)
+        if problem:
+            warnings.append(problem)
+            broken.add(key)
 
-    # Validate global ENABLED_CATEGORIES
-    for category in config.get("ENABLED_CATEGORIES", []):
-        if category not in valid_categories:
-            suggestion = _find_similar(category, valid_categories)
-            msg = f"Unknown category in ENABLED_CATEGORIES: '{category}'"
-            if suggestion:
-                msg += f". Did you mean '{suggestion}'?"
-            warnings.append(msg)
+    def values(key: str, default: Any) -> Any:
+        return default if key in broken else config.get(key) or default
 
-    # Validate global RULE_SEVERITY
-    for rule_id in config.get("RULE_SEVERITY", {}).keys():
-        if rule_id not in valid_rule_ids:
-            suggestion = _find_similar(rule_id, valid_rule_ids)
-            msg = f"Unknown rule ID in RULE_SEVERITY: '{rule_id}'"
-            if suggestion:
-                msg += f". Did you mean '{suggestion}'?"
-            warnings.append(msg)
+    warnings.extend(
+        _unknown(
+            values("DISABLED_RULES", []), any_rule_ids, "rule ID in DISABLED_RULES"
+        )
+    )
+    for key in ("DISABLED_CATEGORIES", "ENABLED_CATEGORIES"):
+        warnings.extend(_unknown(values(key, []), categories, f"category in {key}"))
+    warnings.extend(
+        _severity_warnings(values("RULE_SEVERITY", {}), "RULE_SEVERITY", rule_ids)
+    )
+    warnings.extend(
+        _unknown(
+            values("WARNINGS_AS_ERRORS", []),
+            any_rule_ids,
+            "rule ID in WARNINGS_AS_ERRORS",
+        )
+    )
 
-    # Validate APP_RULES
-    for app_label, app_config in config.get("APP_RULES", {}).items():
-        if not isinstance(app_config, dict):
+    for app_label, app_config in values("APP_RULES", {}).items():
+        if not isinstance(app_config, Mapping):
             warnings.append(
                 f"APP_RULES['{app_label}'] should be a dictionary, "
                 f"got {type(app_config).__name__}"
             )
             continue
+        where = f"APP_RULES['{app_label}']"
+        warnings.extend(
+            _unknown(
+                [k for k in app_config if k not in _APP_KEYS],
+                set(_APP_KEYS),
+                f"setting in {where}",
+            )
+        )
+        app_broken = set()
+        for key in _APP_KEYS:
+            problem = _wrong_type(app_config, key, f"{where}['{key}']")
+            if problem:
+                warnings.append(problem)
+                app_broken.add(key)
 
-        # Validate app-specific DISABLED_RULES
-        for rule_id in app_config.get("DISABLED_RULES", []):
-            if rule_id not in valid_rule_ids:
-                suggestion = _find_similar(rule_id, valid_rule_ids)
-                msg = (
-                    f"Unknown rule ID in APP_RULES['{app_label}']"
-                    f"['DISABLED_RULES']: '{rule_id}'"
-                )
-                if suggestion:
-                    msg += f". Did you mean '{suggestion}'?"
-                warnings.append(msg)
+        def app_values(key: str, default: Any) -> Any:
+            if key in app_broken:
+                return default
+            return app_config.get(key) or default
 
-        # Validate app-specific DISABLED_CATEGORIES
-        for category in app_config.get("DISABLED_CATEGORIES", []):
-            if category not in valid_categories:
-                suggestion = _find_similar(category, valid_categories)
-                msg = (
-                    f"Unknown category in APP_RULES['{app_label}']"
-                    f"['DISABLED_CATEGORIES']: '{category}'"
+        warnings.extend(
+            _unknown(
+                app_values("DISABLED_RULES", []),
+                any_rule_ids,
+                f"rule ID in {where}['DISABLED_RULES']",
+            )
+        )
+        for key in ("DISABLED_CATEGORIES", "ENABLED_CATEGORIES"):
+            warnings.extend(
+                _unknown(
+                    app_values(key, []), categories, f"category in {where}['{key}']"
                 )
-                if suggestion:
-                    msg += f". Did you mean '{suggestion}'?"
-                warnings.append(msg)
-
-        # Validate app-specific ENABLED_CATEGORIES
-        for category in app_config.get("ENABLED_CATEGORIES", []):
-            if category not in valid_categories:
-                suggestion = _find_similar(category, valid_categories)
-                msg = (
-                    f"Unknown category in APP_RULES['{app_label}']"
-                    f"['ENABLED_CATEGORIES']: '{category}'"
-                )
-                if suggestion:
-                    msg += f". Did you mean '{suggestion}'?"
-                warnings.append(msg)
-
-        # Validate app-specific RULE_SEVERITY
-        for rule_id in app_config.get("RULE_SEVERITY", {}).keys():
-            if rule_id not in valid_rule_ids:
-                suggestion = _find_similar(rule_id, valid_rule_ids)
-                msg = (
-                    f"Unknown rule ID in APP_RULES['{app_label}']"
-                    f"['RULE_SEVERITY']: '{rule_id}'"
-                )
-                if suggestion:
-                    msg += f". Did you mean '{suggestion}'?"
-                warnings.append(msg)
+            )
+        warnings.extend(
+            _severity_warnings(
+                app_values("RULE_SEVERITY", {}), f"{where}['RULE_SEVERITY']", rule_ids
+            )
+        )
 
     return warnings
 

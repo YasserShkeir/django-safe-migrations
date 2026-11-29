@@ -101,6 +101,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Configuration warnings catch the common mistakes.** `check_migrations`
+  now warns about an unknown setting (`DISABLE_RULES` → "Did you mean
+  `DISABLED_RULES`?"), at the top level and in `APP_RULES` entries; a string
+  where a list is expected (one warning, not one per character); an invalid
+  severity such as `"low"` (it was, and still is, ignored); and unknown IDs in
+  `WARNINGS_AS_ERRORS`. `RV0xx` IDs are no longer called unknown in
+  `DISABLED_RULES` / `WARNINGS_AS_ERRORS`. These are log warnings only; exit
+  codes do not change.
+- **`SAFE_MIGRATIONS = None`** is treated as no configuration instead of
+  raising `TypeError`.
 - **`BLOCK_UNSAFE` blocks only `migrate`, and only for migrations not yet
   applied.** The system check analysed every migration, applied or not, and
   ran for every command with system checks: `check_migrations` itself,
