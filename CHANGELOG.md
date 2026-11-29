@@ -108,6 +108,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the same blank line as the command's.
 
   `-v` / `-i` remain aliases for `--verbose` / `--interactive`.
+- **SARIF output is valid SARIF 2.1.0.** Each result with a suggestion carried
+  `fixes: [{description}]` without the `artifactChanges` the schema requires,
+  so the document failed validation (and risks rejection by GitHub Code
+  Scanning). The suggestion now goes in the result's
+  `properties.suggestion`. The rules list also declares `RV0xx`,
+  `EXTRA_RULES` and any other rule a result references (results used to
+  point at undeclared IDs), and each rule's `helpUri` links to its own
+  section of the rules reference.
+- **GitHub annotations, GitLab Code Quality and the GitHub PR comment use
+  repository-relative paths**, like SARIF already did. They printed the
+  absolute path Django reports (e.g. `/home/runner/work/...`), which GitLab
+  cannot map to a file in the merge request. GitLab fingerprints do not
+  include the path and are unchanged. JSON and console output keep absolute
+  paths.
 - `ignore SM0010` (an ID followed by another digit) no longer suppresses
   SM001; it is reported as malformed and suppresses nothing.
 - With `--check-reverse`, an `all` directive was reported both as `all` and

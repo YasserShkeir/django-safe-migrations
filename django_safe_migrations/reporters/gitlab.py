@@ -57,8 +57,7 @@ class GitLabReporter(BaseReporter):
         self.write(output)
         return output
 
-    @staticmethod
-    def _issue_to_entry(issue: Issue) -> dict[str, Any]:
+    def _issue_to_entry(self, issue: Issue) -> dict[str, Any]:
         """Convert an Issue to a GitLab Code Quality entry.
 
         Args:
@@ -89,7 +88,12 @@ class GitLabReporter(BaseReporter):
             "severity": severity,
             "fingerprint": fingerprint,
             "location": {
-                "path": issue.file_path or "unknown",
+                # Code Quality locates files by repository-relative path.
+                "path": (
+                    self._relative_path(issue.file_path)
+                    if issue.file_path
+                    else "unknown"
+                ),
                 "lines": {
                     "begin": issue.line_number or 1,
                 },
