@@ -1400,7 +1400,10 @@ ______________________________________________________________________
 ### What it detects
 
 Multiple leaf migrations (migrations with no children) in the same app,
-indicating a need for a merge migration:
+indicating a need for a merge migration. The check runs once per app when a
+whole app is analysed (`check_migrations`, `check_migrations myapp`); it does
+not run for `--diff`, `--since-commit` or `--new-only`, which look at single
+migrations:
 
 ```text
 App 'myapp' has multiple leaf migrations:

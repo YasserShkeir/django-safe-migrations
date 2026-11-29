@@ -515,3 +515,49 @@ def test_severity_override(
         )
     matching = [i for i in issues if i.rule_id == rule_id]
     assert [i.severity.value for i in matching] == [severity]
+
+
+class TestMissingMergeMigration:
+    """SM027 runs once per app on a whole-app analysis."""
+
+    def _loader(self, leaves):
+        from unittest.mock import MagicMock
+
+        loader = MagicMock()
+        loader.disk_migrations = {}
+        loader.graph.leaf_nodes.return_value = [("shop", name) for name in leaves]
+        return loader
+
+    def test_two_leaves_report_sm027(self):
+        issues = MigrationAnalyzer(db_vendor="postgresql").analyze_app(
+            "shop", loader=self._loader(["0004_leaf_b", "0004_leaf_a"])
+        )
+        (issue,) = issues
+        assert (issue.rule_id, issue.severity.value) == ("SM027", "error")
+        assert issue.app_label == "shop"
+        assert "0004_leaf_a, 0004_leaf_b" in issue.message
+        assert "makemigrations --merge shop" in issue.message
+
+    def test_one_leaf_reports_nothing(self):
+        analyzer = MigrationAnalyzer(db_vendor="postgresql")
+        assert analyzer.analyze_app("shop", loader=self._loader(["0004_x"])) == []
+
+    @override_settings(SAFE_MIGRATIONS={"DISABLED_RULES": ["SM027"]})
+    def test_disabled_sm027_reports_nothing(self):
+        analyzer = MigrationAnalyzer(db_vendor="postgresql")
+        loader = self._loader(["0004_a", "0004_b"])
+        assert analyzer.analyze_app("shop", loader=loader) == []
+
+    @override_settings(SAFE_MIGRATIONS={"RULE_SEVERITY": {"SM027": "WARNING"}})
+    def test_severity_override_applies(self):
+        analyzer = MigrationAnalyzer(db_vendor="postgresql")
+        (issue,) = analyzer.analyze_app("shop", loader=self._loader(["a", "b"]))
+        assert issue.severity.value == "warning"
+
+    def test_graph_error_does_not_abort(self):
+        loader = self._loader([])
+        loader.graph.leaf_nodes.side_effect = RuntimeError("broken graph")
+        assert (
+            MigrationAnalyzer(db_vendor="postgresql").analyze_app("shop", loader=loader)
+            == []
+        )
