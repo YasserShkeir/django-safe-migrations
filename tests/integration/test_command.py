@@ -97,13 +97,13 @@ DETECTED = [
     ("sqlite", "SM028", "0021_autofield_primary_key"),
     ("sqlite", "SM029", "0022_drop_not_null"),
     ("sqlite", "SM033", "0024_field_with_default"),
-    ("sqlite", "SM035", "0025_run_sql_no_lock_timeout"),
     ("sqlite", "SM036", "0026_create_table_no_if_exists"),
     ("postgresql", "SM010", "0004_unsafe_index"),
     ("postgresql", "SM011", "0008_unique_constraint"),
     ("postgresql", "SM021", "0015_alterfield_unique"),
     ("postgresql", "SM030", "0023_remove_index"),
     ("postgresql", "SM031", "0002_unsafe_not_null"),
+    ("postgresql", "SM035", "0025_run_sql_no_lock_timeout"),
     ("no_tz", "SM032", "0016_expensive_default"),
 ]
 
@@ -115,6 +115,7 @@ NOT_DETECTED = [
     # PostgreSQL-only rules do not run for SQLite.
     ("sqlite", "SM010", "0004_unsafe_index"),
     ("sqlite", "SM031", "0002_unsafe_not_null"),
+    ("sqlite", "SM035", "0025_run_sql_no_lock_timeout"),
     # SM032 needs USE_TZ=False.
     ("sqlite", "SM032", "0016_expensive_default"),
     # A ManyToManyField needs no default.

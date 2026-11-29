@@ -752,10 +752,10 @@ ______________________________________________________________________
 
 ### What it detects
 
-Using the deprecated `AlterUniqueTogether` operation:
+An `AlterUniqueTogether` operation that adds a uniqueness requirement:
 
 ```python
-# WARNING - deprecated
+# WARNING
 migrations.AlterUniqueTogether(
     name='user',
     unique_together={('email', 'tenant_id')},
@@ -764,11 +764,12 @@ migrations.AlterUniqueTogether(
 
 ### Why it's dangerous
 
-`unique_together` is deprecated since Django 4.0. Using it:
+`unique_together` is not deprecated (`index_together` was), but Django's
+documentation recommends `UniqueConstraint` and notes that `unique_together`
+may be deprecated in the future. Adding it:
 
-1. Still requires a table scan to validate uniqueness
-2. Doesn't support modern constraint features
-3. May be removed in future Django versions
+1. Builds a unique index, which scans the table to validate existing rows
+2. Does not support conditions, expressions or deferrable constraints
 
 ### Safe pattern
 
@@ -1656,7 +1657,7 @@ ______________________________________________________________________
 | **Rule ID**   | SM035         |
 | **Severity**  | INFO          |
 | **Category**  | informational |
-| **Databases** | All           |
+| **Databases** | PostgreSQL    |
 
 ### What it detects
 

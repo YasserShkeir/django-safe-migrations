@@ -376,6 +376,7 @@ Some rules only apply to PostgreSQL:
 | SM030 | Yes             | `RemoveIndexConcurrently` is PostgreSQL-specific           |
 | SM031 | Yes             | TEXT vs VARCHAR optimization is PostgreSQL-specific        |
 | SM034 | Yes             | IDENTITY columns are PostgreSQL-specific                   |
+| SM035 | Yes             | `SET lock_timeout` is PostgreSQL syntax                    |
 
 For MySQL, SQLite, or other databases, these rules are automatically skipped.
 

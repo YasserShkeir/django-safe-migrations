@@ -323,7 +323,7 @@ METADATA = {
     "SM032": ("info", [], None),
     "SM033": ("info", [], None),
     "SM034": ("info", ["postgresql"], None),
-    "SM035": ("info", [], None),
+    "SM035": ("info", ["postgresql"], None),
     "SM036": ("info", [], None),
     "SM037": ("info", [], None),
     "SM038": ("warning", [], None),

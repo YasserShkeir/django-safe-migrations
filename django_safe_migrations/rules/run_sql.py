@@ -771,6 +771,8 @@ class RequireLockTimeoutRule(BaseRule):
     rule_id = "SM035"
     severity = Severity.INFO
     description = "RunSQL with DDL should set lock_timeout to avoid blocking"
+    # SET lock_timeout is PostgreSQL syntax; MySQL and SQLite reject it.
+    db_vendors = ["postgresql"]
 
     # DDL patterns that benefit from lock_timeout
     DDL_PATTERNS = [
