@@ -42,8 +42,8 @@ class Phase(Enum):
     EMPTY = "empty"
 
 
-# Operations whose reverse needs no historical state are matched by class name
-# to avoid importing django.contrib.postgres (which may pull in psycopg).
+# The django.contrib.postgres concurrent index operations, matched by class name
+# so this module never imports django.contrib.postgres (which needs psycopg).
 _CONCURRENT_EXPAND = {"AddIndexConcurrently"}
 _CONCURRENT_CONTRACT = {"RemoveIndexConcurrently"}
 

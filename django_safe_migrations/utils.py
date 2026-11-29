@@ -3,14 +3,56 @@
 from __future__ import annotations
 
 import ast
+import functools
 import logging
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
+
+from django_safe_migrations._deprecation import deprecated
 
 if TYPE_CHECKING:
     from django.db.migrations import Migration
 
 logger = logging.getLogger("django_safe_migrations")
+
+
+def operation_start_lines(source: str) -> Optional[tuple[list[int], int]]:
+    """Locate the entries of ``Migration.operations`` in migration source.
+
+    Args:
+        source: The migration file's source text.
+
+    Returns:
+        ``(first line of each operation, line of the operations assignment)``,
+        or None when the source does not parse or has no ``operations`` list.
+
+    Raises:
+        SyntaxError: If the source does not parse.
+    """
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "Migration":
+            for item in node.body:
+                if not isinstance(item, ast.Assign):
+                    continue
+                for target in item.targets:
+                    if (
+                        isinstance(target, ast.Name)
+                        and target.id == "operations"
+                        and isinstance(item.value, ast.List)
+                    ):
+                        starts = [element.lineno for element in item.value.elts]
+                        return starts, item.lineno
+    return None
+
+
+@functools.lru_cache(maxsize=512)
+def _cached_operation_lines(
+    file_path: str, mtime_ns: int, size: int
+) -> Optional[tuple[list[int], int]]:
+    """Parse a migration file once per version of it (path, mtime, size)."""
+    with open(file_path, "r", encoding="utf-8") as f:
+        return operation_start_lines(f.read())
 
 
 def get_migration_file_path(migration: Migration) -> str | None:
@@ -66,6 +108,9 @@ def get_operation_line_number(migration: Migration, operation_index: int) -> int
 def _get_operation_line_number_ast(file_path: str, operation_index: int) -> int | None:
     """Get operation line number using AST parsing.
 
+    Each file is parsed once per version (path, modification time, size), not
+    once per operation.
+
     Args:
         file_path: Path to the migration file.
         operation_index: The index of the operation in the operations list.
@@ -74,43 +119,27 @@ def _get_operation_line_number_ast(file_path: str, operation_index: int) -> int 
         The line number (1-indexed), or None if not found.
     """
     try:
-        with open(file_path, "r", encoding="utf-8") as f:
-            source = f.read()
-
-        tree = ast.parse(source)
-
-        # Find the Migration class
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef) and node.name == "Migration":
-                # Find operations = [...] assignment
-                for item in node.body:
-                    if isinstance(item, ast.Assign):
-                        for target in item.targets:
-                            if (
-                                isinstance(target, ast.Name)
-                                and target.id == "operations"
-                            ):
-                                # Get the list elements
-                                if isinstance(item.value, ast.List):
-                                    elements = item.value.elts
-                                    if operation_index < len(elements):
-                                        return elements[operation_index].lineno
-                                    logger.debug(
-                                        "Operation index %d out of range "
-                                        "(list has %d elements)",
-                                        operation_index,
-                                        len(elements),
-                                    )
-                                    return None
-        logger.debug("Could not find Migration class or operations list in AST")
-        return None
-
+        stat = os.stat(file_path)
+        located = _cached_operation_lines(file_path, stat.st_mtime_ns, stat.st_size)
     except SyntaxError as e:
         logger.debug("Syntax error parsing migration file: %s", e)
         return None
     except OSError as e:
         logger.debug("Could not read migration file: %s", e)
         return None
+
+    if located is None:
+        logger.debug("Could not find Migration class or operations list in AST")
+        return None
+    elements = located[0]
+    if operation_index < len(elements):
+        return elements[operation_index]
+    logger.debug(
+        "Operation index %d out of range (list has %d elements)",
+        operation_index,
+        len(elements),
+    )
+    return None
 
 
 def _get_operation_line_number_fallback(
@@ -164,6 +193,7 @@ def _get_operation_line_number_fallback(
     return None
 
 
+@deprecated("django_safe_migrations.utils.get_operation_column_number")
 def get_operation_column_number(
     migration: Migration, operation_index: int
 ) -> int | None:
@@ -251,6 +281,9 @@ def get_db_vendor() -> str:
         return "unknown"
 
 
+@deprecated(
+    "django_safe_migrations.utils.is_postgres", "get_db_vendor() == 'postgresql'"
+)
 def is_postgres() -> bool:
     """Check if the database is PostgreSQL.
 
@@ -260,6 +293,9 @@ def is_postgres() -> bool:
     return get_db_vendor() == "postgresql"
 
 
+@deprecated(
+    "django_safe_migrations.utils.is_mysql", "get_db_vendor() in ('mysql', 'mariadb')"
+)
 def is_mysql() -> bool:
     """Check if the database is MySQL/MariaDB.
 
@@ -269,6 +305,7 @@ def is_mysql() -> bool:
     return get_db_vendor() in ("mysql", "mariadb")
 
 
+@deprecated("django_safe_migrations.utils.is_sqlite", "get_db_vendor() == 'sqlite'")
 def is_sqlite() -> bool:
     """Check if the database is SQLite.
 
@@ -278,6 +315,10 @@ def is_sqlite() -> bool:
     return get_db_vendor() == "sqlite"
 
 
+@deprecated(
+    "django_safe_migrations.utils.get_app_migrations",
+    "MigrationLoader(None, ignore_no_migrations=True).disk_migrations",
+)
 def get_app_migrations(app_label: str) -> list[tuple[str, Any]]:
     """Get all migrations for a Django app.
 
@@ -301,6 +342,10 @@ def get_app_migrations(app_label: str) -> list[tuple[str, Any]]:
     return migrations
 
 
+@deprecated(
+    "django_safe_migrations.utils.get_unapplied_migrations",
+    "MigrationAnalyzer().analyze_new_migrations()",
+)
 def get_unapplied_migrations(app_label: str | None = None) -> list[tuple[str, str]]:
     """Get migrations that haven't been applied yet.
 

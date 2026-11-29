@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from django_safe_migrations._deprecation import deprecated
 from django_safe_migrations.rules.add_field import (
     AddFieldWithDefaultRule,
     AddStoredGeneratedFieldRule,
@@ -302,6 +303,7 @@ def get_all_rules(db_vendor: str = "postgresql") -> list[BaseRule]:
     return rules
 
 
+@deprecated("django_safe_migrations.rules.get_rules_for_db", "get_all_rules(db_vendor)")
 def get_rules_for_db(db_vendor: str) -> list[BaseRule]:
     """Alias for get_all_rules for clarity.
 

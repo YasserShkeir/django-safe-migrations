@@ -16,11 +16,11 @@ from django_safe_migrations.suppression import (
     Suppression,
     SuppressionRecord,
     SuppressionScope,
+    find_migration_suppression,
+    find_operation_suppression,
     find_suppression,
     format_suppression_report,
     get_suppressions_from_file,
-    is_migration_suppressed,
-    is_operation_suppressed,
     parse_suppression_comment,
 )
 
@@ -442,9 +442,11 @@ def test_operation_suppression_without_bindings(
         )
     }
     assert (
-        is_operation_suppressed("/fake/path.py", operation_line, rule_id, suppressions)
-        is suppressed
-    )
+        find_operation_suppression(
+            "/fake/path.py", operation_line, rule_id, suppressions
+        )
+        is not None
+    ) is suppressed
 
 
 def test_operation_suppression_reads_the_file_when_not_given(tmp_path):
@@ -456,10 +458,10 @@ def test_operation_suppression_reads_the_file_when_not_given(tmp_path):
     path.write_text("x = 1\n# safe-migrations: ignore SM001\nmigrations.AddField(\n")
 
     assert get_suppressions_from_file(str(path)).bindings is None
-    assert is_operation_suppressed(str(path), 3, "SM001") is True
-    assert is_operation_suppressed(str(path), 3, "SM002") is False
-    assert is_operation_suppressed(None, 3, "SM001") is False
-    assert is_operation_suppressed(str(path), None, "SM001") is False
+    assert (find_operation_suppression(str(path), 3, "SM001") is not None) is True
+    assert (find_operation_suppression(str(path), 3, "SM002") is not None) is False
+    assert (find_operation_suppression(None, 3, "SM001") is not None) is False
+    assert (find_operation_suppression(str(path), None, "SM001") is not None) is False
 
 
 def test_rule_ids_fall_back_to_built_ins_when_extra_rules_fail(caplog):
@@ -482,11 +484,11 @@ def test_rule_ids_fall_back_to_built_ins_when_extra_rules_fail(caplog):
         ({"SM038"}, OP, "SM038", False),
     ],
 )
-def test_is_migration_suppressed(rules, scope, rule_id, suppressed):
+def test_find_migration_suppression(rules, scope, rule_id, suppressed):
     suppressions = {
         2: Suppression(rules=rules, reason=None, line_number=2, scope=scope)
     }
-    assert is_migration_suppressed(rule_id, suppressions) is suppressed
+    assert (find_migration_suppression(rule_id, suppressions) is not None) is suppressed
 
 
 def test_record_names_the_operation_it_silenced():
