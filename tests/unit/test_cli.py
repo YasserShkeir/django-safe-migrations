@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 
+import pytest
+
 from django_safe_migrations import cli
 
 
@@ -131,3 +133,81 @@ class TestMain:
         assert called["commit"] == "abc123"
         # No changed migrations -> empty issue set.
         assert json.loads(out)["total"] == 0
+
+
+class TestRunsTheManagementCommand:
+    """main() runs check_migrations, so it shares its options and behaviour."""
+
+    @pytest.fixture(autouse=True)
+    def _django_ready(self, monkeypatch):
+        monkeypatch.setattr(cli, "setup_django", lambda: True)
+
+    def test_honours_excluded_apps_setting(self, capsys, settings):
+        settings.SAFE_MIGRATIONS = {
+            "EXCLUDED_APPS": ["testapp", "auth", "contenttypes"]
+        }
+
+        rc = cli.main(["--format=json"])
+
+        assert rc == 0
+        assert json.loads(capsys.readouterr().out)["total"] == 0
+
+    def test_since_commit_reports_only_the_changed_migration(self, monkeypatch, capsys):
+        from django_safe_migrations import diff as diff_mod
+
+        monkeypatch.setattr(
+            diff_mod,
+            "get_committed_apps_and_migrations",
+            lambda commit: [("testapp", "0005_drop_column")],
+        )
+
+        rc = cli.main(["--since-commit", "abc123", "--format=json"])
+        captured = capsys.readouterr()
+
+        assert rc == 0  # SM002 on 0005 is a warning
+        issues = json.loads(captured.out)["issues"]
+        assert {i["migration_name"] for i in issues} == {"0005_drop_column"}
+        # Suppressions in other migrations of the app are not reported.
+        assert "0011_suppressed_not_null" not in captured.err
+
+    def test_diff_warns_about_unresolvable_migrations(self, monkeypatch, capsys):
+        from django_safe_migrations import diff as diff_mod
+
+        monkeypatch.setattr(
+            diff_mod,
+            "get_changed_apps_and_migrations",
+            lambda ref: [("nonexistent_app", "0001_bogus")],
+        )
+
+        assert cli.main(["--diff", "main"]) == 0
+        assert "Skipping" in capsys.readouterr().err
+
+    def test_output_option_writes_the_report(self, tmp_path, capsys):
+        path = tmp_path / "report.json"
+
+        rc = cli.main(["testapp", "--format=json", "-o", str(path)])
+
+        assert rc == 1
+        assert json.loads(path.read_text())["total"] > 0
+        assert "Report written to" in capsys.readouterr().out
+
+    def test_short_flags_are_aliases(self, monkeypatch, capsys):
+        monkeypatch.setattr("builtins.input", lambda _: "s")
+
+        rc = cli.main(["testapp", "-v", "-i", "--format=json"])
+        captured = capsys.readouterr()
+
+        assert rc == 0  # every issue skipped interactively
+        assert json.loads(captured.out)["total"] == 0
+        assert "Checking testapp" in captured.err
+
+    def test_command_error_exits_one(self, monkeypatch, capsys):
+        from django.core.management.base import CommandError
+
+        def fail(*args, **kwargs):
+            raise CommandError("bad option")
+
+        monkeypatch.setattr("django.core.management.call_command", fail)
+
+        assert cli.main(["testapp"]) == 1
+        assert "Error: bad option" in capsys.readouterr().err
