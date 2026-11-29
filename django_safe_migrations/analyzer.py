@@ -16,13 +16,17 @@ from django_safe_migrations.conf import (
 )
 from django_safe_migrations.rules import get_all_rules
 from django_safe_migrations.rules.base import BaseRule, Issue
-from django_safe_migrations.suppression import (
+
+# ``is_operation_suppressed`` is unused here but stays importable from this
+# module, as in 0.7.1 (it is deprecated and warns when called).
+from django_safe_migrations.suppression import (  # noqa: F401
     Suppression,
     SuppressionRecord,
     SuppressionScope,
     find_migration_suppression,
     find_suppression,
     get_suppressions_for_migration,
+    is_operation_suppressed,
 )
 from django_safe_migrations.utils import (
     get_db_vendor,

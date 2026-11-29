@@ -86,6 +86,13 @@ CASES = [
 ]
 
 
+def test_names_importable_from_0_7_1_modules_still_import():
+    """``analyzer.is_operation_suppressed`` was dropped by #73 (unreleased)."""
+    from django_safe_migrations.analyzer import is_operation_suppressed
+
+    assert is_operation_suppressed is suppression.is_operation_suppressed
+
+
 @pytest.mark.parametrize("call,expected", CASES)
 def test_deprecated_name_warns_and_still_works(call, expected):
     with pytest.deprecated_call(match="removed in django-safe-migrations 1.0"):

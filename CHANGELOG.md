@@ -104,6 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `django_safe_migrations.analyzer.is_operation_suppressed`, importable in
+  0.7.1, is importable again (the migration-level suppression change had
+  dropped the import). It is deprecated like `suppression.is_operation_suppressed`.
 - **`--diff` / `--since-commit` read the migration files once.** They built a
   `MigrationLoader` for every changed migration (and another for each
   `AlterField`), and with `--cache` keyed each entry on the migration's own
