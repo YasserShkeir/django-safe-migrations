@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("django_safe_migrations")
 
 
-class MigrationAnalyzer:
+class _MigrationAnalyzer:
     """Analyzes Django migrations for unsafe operations.
 
     The analyzer checks migrations against a set of rules and returns
@@ -49,31 +49,23 @@ class MigrationAnalyzer:
             "EXCLUDED_APPS": ["myapp"],
         }
 
-    Example:
-        >>> analyzer = MigrationAnalyzer()
-        >>> issues = analyzer.analyze_all()
-        >>> for issue in issues:
-        ...     print(issue)
+    Requires all arguments to be specified.
     """
 
     def __init__(
         self,
-        rules: Optional[list[BaseRule]] = None,
-        db_vendor: Optional[str] = None,
-        disabled_rules: Optional[list[str]] = None,
-        verbose: bool = False,
-        cache: Optional[Any] = None,
-        check_reverse: bool = False,
+        rules: list[BaseRule],
+        db_vendor: str,
+        verbose: bool,
+        cache: Any,
+        check_reverse: bool,
     ):
         """Initialize the analyzer.
 
         Args:
-            rules: List of rules to check. If None, all rules for the
-                   database vendor will be used.
+            rules: List of rules to check.
             db_vendor: Database vendor (e.g., 'postgresql'). If None,
                        it will be detected from Django settings.
-            disabled_rules: List of rule IDs to disable. If None, uses
-                           SAFE_MIGRATIONS["DISABLED_RULES"] from settings.
             verbose: If True, print progress information to stderr.
             cache: Optional ``AnalysisCache``. When set, each migration's
                    issues are served from / stored to the cache keyed on a
@@ -81,8 +73,7 @@ class MigrationAnalyzer:
             check_reverse: If True, also analyse each migration's rollback
                    path for destructive operations (RV0xx issues).
         """
-        self.db_vendor = db_vendor or get_db_vendor()
-        self._disabled_rules = disabled_rules
+        self.db_vendor = db_vendor
         self.verbose = verbose
         self.cache = cache
         self.check_reverse = check_reverse
@@ -96,32 +87,12 @@ class MigrationAnalyzer:
         # Memoise per-file SHA-256 so each migration file is hashed once per run
         # even though it appears in many migrations' dependency closures.
         self._file_hash_memo: dict[str, str] = {}
-        self.rules = rules or get_all_rules(self.db_vendor)
+        self.rules = rules
         logger.debug(
-            "Initialized analyzer: db_vendor=%s, rules=%d, disabled_rules=%s",
+            "Initialized analyzer: db_vendor=%s, rules=%d",
             self.db_vendor,
             len(self.rules),
-            self._disabled_rules,
         )
-
-    def _is_rule_enabled(self, rule_id: str, app_label: Optional[str] = None) -> bool:
-        """Check if a rule is enabled.
-
-        Checks individual rule disables, category-based disables, and
-        per-app configuration.
-
-        Args:
-            rule_id: The rule ID to check.
-            app_label: Optional app label for per-app configuration.
-
-        Returns:
-            True if the rule should run, False if it should be skipped.
-        """
-        # If explicit disabled_rules list provided to constructor, use that
-        if self._disabled_rules is not None:
-            return rule_id not in self._disabled_rules
-        # Otherwise, use full configuration (individual + category + per-app)
-        return is_rule_enabled_for_app(rule_id, app_label)
 
     def _record_suppression(
         self,
@@ -268,7 +239,7 @@ class MigrationAnalyzer:
 
         # Migration-level rules: run once per migration over all operations.
         for rule in self.rules:
-            if not self._is_rule_enabled(rule.rule_id, app_label):
+            if not is_rule_enabled_for_app(rule.rule_id, app_label):
                 continue
             if not rule.applies_to_db(self.db_vendor):
                 continue
@@ -442,7 +413,7 @@ class MigrationAnalyzer:
 
         for rule in self.rules:
             # Skip disabled rules (individual, category-based, or per-app)
-            if not self._is_rule_enabled(rule.rule_id, app_label):
+            if not is_rule_enabled_for_app(rule.rule_id, app_label):
                 continue
 
             # Skip rules that don't apply to this database
@@ -717,3 +688,74 @@ class MigrationAnalyzer:
             summary["by_app"][app] += 1
 
         return summary
+
+
+class MigrationAnalyzer(_MigrationAnalyzer):
+    """Analyzes Django migrations for unsafe operations.
+
+    The analyzer checks migrations against a set of rules and returns
+    any issues found. It can analyze individual migrations, all migrations
+    for an app, or all migrations in the project.
+
+    Configuration can be provided via Django settings::
+
+        SAFE_MIGRATIONS = {
+            "DISABLED_RULES": ["SM006", "SM008"],
+            "RULE_SEVERITY": {"SM002": "INFO"},
+            "EXCLUDED_APPS": ["myapp"],
+        }
+
+    Example:
+        >>> analyzer = MigrationAnalyzer()
+        >>> issues = analyzer.analyze_all()
+        >>> for issue in issues:
+        ...     print(issue)
+    """
+
+    def __init__(
+        self,
+        rules: Optional[list[BaseRule]] = None,
+        db_vendor: Optional[str] = None,
+        disabled_rules: Optional[list[str]] = None,
+        verbose: bool = False,
+        cache: Optional[Any] = None,
+        check_reverse: bool = False,
+    ):
+        """Initialize the analyzer.
+
+        Args:
+            rules: List of rules to check. If None, all rules for the
+                   database vendor will be used.
+            db_vendor: Database vendor (e.g., 'postgresql'). If None,
+                       it will be detected from Django settings.
+            disabled_rules: List of rule IDs to disable. If None, uses
+                           SAFE_MIGRATIONS["DISABLED_RULES"] from settings.
+            verbose: If True, print progress information to stderr.
+            cache: Optional ``AnalysisCache``. When set, each migration's
+                   issues are served from / stored to the cache keyed on a
+                   dependency-aware content hash.
+            check_reverse: If True, also analyse each migration's rollback
+                   path for destructive operations (RV0xx issues).
+        """
+        this_db_vendor = db_vendor or get_db_vendor()
+
+        self.verbose = verbose
+        self.cache = cache
+        self.check_reverse = check_reverse
+
+        this_rules = rules or get_all_rules(this_db_vendor)
+
+        if disabled_rules:
+            this_rules = [
+                rule
+                for rule in this_rules
+                if rule.rule_id not in disabled_rules
+            ]
+
+        super().__init__(
+            rules=this_rules,
+            db_vendor=this_db_vendor,
+            verbose=verbose,
+            cache=cache,
+            check_reverse=check_reverse,
+        )
