@@ -117,13 +117,8 @@ NOT_DETECTED = [
     ("sqlite", "SM031", "0002_unsafe_not_null"),
     # SM032 needs USE_TZ=False.
     ("sqlite", "SM032", "0016_expensive_default"),
-    # A ManyToManyField needs no default (audit finding; fixed with SM001).
-    pytest.param(
-        "sqlite",
-        "SM001",
-        "0017_manytomany_field",
-        marks=pytest.mark.xfail(strict=True, reason="SM001 fires on M2M AddField"),
-    ),
+    # A ManyToManyField needs no default.
+    ("sqlite", "SM001", "0017_manytomany_field"),
 ]
 
 
