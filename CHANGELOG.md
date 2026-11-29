@@ -101,6 +101,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`DISABLED_RULES` turns off `RV0xx` rules.** `--check-reverse` findings
+  ignored `DISABLED_RULES`, so with `--fail-on-warning` every `AddField`
+  failed the build with no off-switch. Global and per-app `DISABLED_RULES`
+  now apply; category settings still do not (RV rules have no category).
 - **Configuration warnings catch the common mistakes.** `check_migrations`
   now warns about an unknown setting (`DISABLE_RULES` → "Did you mean
   `DISABLED_RULES`?"), at the top level and in `APP_RULES` entries; a string

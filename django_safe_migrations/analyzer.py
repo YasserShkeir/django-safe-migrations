@@ -8,6 +8,8 @@ import sys
 from typing import TYPE_CHECKING, Any, Optional
 
 from django_safe_migrations.conf import (
+    get_app_config,
+    get_disabled_rules,
     get_excluded_apps,
     get_rule_severity_for_app,
     is_rule_enabled_for_app,
@@ -123,6 +125,24 @@ class MigrationAnalyzer:
             return rule_id not in self._disabled_rules
         # Otherwise, use full configuration (individual + category + per-app)
         return is_rule_enabled_for_app(rule_id, app_label)
+
+    def _is_reverse_rule_disabled(self, rule_id: str, app_label: Optional[str]) -> bool:
+        """Return True if an RV rule is listed in DISABLED_RULES.
+
+        RV rules honour the global and per-app DISABLED_RULES (and the
+        analyzer's ``disabled_rules``), not categories: they belong to none,
+        so ENABLED_CATEGORIES would otherwise switch them all off.
+
+        Args:
+            rule_id: An ``RV0xx`` rule ID.
+            app_label: The migration's app.
+        """
+        if self._disabled_rules is not None:
+            return rule_id in self._disabled_rules
+        app_disabled = (
+            get_app_config(app_label).get("DISABLED_RULES") or [] if app_label else []
+        )
+        return rule_id in (get_disabled_rules() or []) or rule_id in app_disabled
 
     def _record_suppression(
         self,
@@ -319,7 +339,8 @@ class MigrationAnalyzer:
             from django_safe_migrations.reverse import analyze_reverse_safety
 
             issues.extend(
-                analyze_reverse_safety(
+                issue
+                for issue in analyze_reverse_safety(
                     migration=migration,
                     app_label=app_label,
                     migration_name=migration_name,
@@ -327,6 +348,7 @@ class MigrationAnalyzer:
                     suppressions=suppressions,
                     suppression_records=self.suppression_records,
                 )
+                if not self._is_reverse_rule_disabled(issue.rule_id, app_label)
             )
 
         logger.debug(

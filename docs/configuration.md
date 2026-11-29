@@ -663,6 +663,10 @@ rules, and only when the flag is given):
 | RV003 | `AddIndex`      | `DROP INDEX`      | INFO     |
 | RV004 | `AddConstraint` | `DROP CONSTRAINT` | INFO     |
 
+`DISABLED_RULES` (global or in `APP_RULES`) turns individual `RV0xx` rules off.
+They belong to no category, so category settings do not affect them, and
+`RULE_SEVERITY` cannot change their severity yet.
+
 This is distinct from `SM007` / `SM016`, which flag `RunSQL` / `RunPython` that
 cannot be reversed *at all*. Operations whose reverse would need to reconstruct
 lost state (`RemoveField`, `DeleteModel`, `AlterField`) are intentionally out of

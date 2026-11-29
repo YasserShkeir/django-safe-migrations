@@ -135,3 +135,37 @@ class TestAnalyzerIntegration:
 
         issues = MigrationAnalyzer(check_reverse=True).analyze_app("testapp")
         assert any(i.rule_id.startswith("RV") for i in issues)
+
+
+def _rv_ids(config):
+    """RV rule IDs reported for testapp under ``SAFE_MIGRATIONS=config``."""
+    from django.test import override_settings
+
+    from django_safe_migrations.analyzer import MigrationAnalyzer
+
+    with override_settings(SAFE_MIGRATIONS=config):
+        issues = MigrationAnalyzer(check_reverse=True).analyze_app("testapp")
+    return {i.rule_id for i in issues if i.rule_id.startswith("RV")}
+
+
+@pytest.mark.parametrize(
+    "config,absent",
+    [
+        pytest.param({"DISABLED_RULES": ["RV001"]}, "RV001", id="global"),
+        pytest.param(
+            {"APP_RULES": {"testapp": {"DISABLED_RULES": ["RV002"]}}},
+            "RV002",
+            id="per_app",
+        ),
+    ],
+)
+def test_disabled_rules_turn_off_reverse_rules(config, absent):
+    """Regression: DISABLED_RULES=['RV001'] still reported every RV001."""
+    everything = _rv_ids({})
+    assert absent in everything
+    assert _rv_ids(config) == everything - {absent}
+
+
+def test_categories_do_not_switch_off_reverse_rules():
+    """RV rules belong to no category; ENABLED_CATEGORIES leaves them on."""
+    assert _rv_ids({"ENABLED_CATEGORIES": ["postgresql"]}) == _rv_ids({})
