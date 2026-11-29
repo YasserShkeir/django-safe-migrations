@@ -959,7 +959,10 @@ ______________________________________________________________________
 
 ### What it detects
 
-Using SQL reserved keywords as column names:
+Using SQL reserved keywords as column names. The rule checks the column the
+field creates: `db_column` when set, `<name>_id` for a `ForeignKey` or
+`OneToOneField` (so a relation named `user` is fine), and the field name
+otherwise. Many-to-many fields create no column and are not checked.
 
 ```python
 # INFO
