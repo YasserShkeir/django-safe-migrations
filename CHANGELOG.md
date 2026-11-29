@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same typo.
 - Each migration file is parsed once per run to locate its operations,
   instead of once per operation.
+- **Default severities:** SM012 is now WARNING (was ERROR) and SM033 is now
+  INFO (was WARNING). PostgreSQL 12+ runs `ALTER TYPE ... ADD VALUE` inside a
+  transaction; only using the new value before commit fails, and the message
+  now says so. PostgreSQL 11+ and MySQL 8.0.12+ add a column with a constant
+  default without rewriting rows, so SM033's "rewrites all existing rows" was
+  wrong on current databases. Set `RULE_SEVERITY` to keep the old levels.
 
 ### Deprecated
 
@@ -92,6 +98,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SM027 (missing merge migration) now runs.** It was documented as an
+  ERROR but its graph check was never called. A whole-app analysis now
+  reports an app with more than one leaf migration. Such an app cannot run
+  `migrate` until the conflict is merged, so no working project starts
+  failing; the finding arrives earlier, at lint time.
+- Rule false positives:
+  - **SM001** no longer flags `AddField` of a `ManyToManyField` (a join table,
+    not a column) or a `GeneratedField`.
+  - **SM024** no longer flags the parameterised `RunSQL([(sql, params)])` form
+    or `'{...}'` JSON-path / array literals (`jsonb_set(data, '{address}',
+    ...)`, `data #>> '{a}'`, `'{a}'::text[]`).
+  - **SM049** no longer flags `BEGIN`/`END` inside a dollar-quoted PL/pgSQL
+    body. The statement splitter shared by the RunSQL rules (SM035, SM036,
+    SM038, SM047, SM048, SM049, SM050) ignores `;` inside quoted text,
+    dollar-quoted bodies and comments.
+  - **SM026** no longer flags `.all().update(...)` / `.all().delete()`, which
+    load no rows.
+  - **SM019** checks the column a field creates: a relation named `user`
+    (column `user_id`) is no longer flagged, and `db_column="order"` is.
+  - **SM035** runs only for PostgreSQL; it suggested `SET lock_timeout` on
+    MySQL and SQLite, where that statement is invalid.
+  - **SM015** no longer says `unique_together` is deprecated (it is not).
+- **SM037** also catches a model imported at the top of the migration module
+  and used inside the RunPython function (INFO).
 - **The standalone `check-migrations` CLI (and the pre-commit hook) now runs
   the `check_migrations` management command**, so it behaves exactly like
   `manage.py check_migrations`:
