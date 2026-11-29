@@ -534,7 +534,7 @@ ______________________________________________________________________
 
 ## SM012: Enum Add Value in Transaction
 
-**Severity:** ERROR
+**Severity:** WARNING (ERROR before 0.8)
 
 **Databases:** PostgreSQL only
 
@@ -551,11 +551,16 @@ migrations.RunSQL(
 
 ### Why it's dangerous
 
-PostgreSQL does not allow `ALTER TYPE ... ADD VALUE` inside a transaction block. Running this migration will cause:
+Since PostgreSQL 12, `ALTER TYPE ... ADD VALUE` may run inside a transaction
+block, but the new value cannot be used until that transaction commits. A
+later operation in the same (atomic) migration that uses the value fails with:
 
 ```
-ERROR: ALTER TYPE ... ADD VALUE cannot run inside a transaction block
+ERROR: unsafe use of new value "pending" of enum type status_enum
+HINT: New enum values must be committed before they can be used.
 ```
+
+PostgreSQL 11 and older reject the statement inside a transaction block.
 
 ### Safe pattern
 

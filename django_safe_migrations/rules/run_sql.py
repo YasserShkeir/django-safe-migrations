@@ -176,10 +176,11 @@ migrations.RunSQL(
 class EnumAddValueInTransactionRule(BaseRule):
     """Detect adding enum values inside a transaction.
 
-    In PostgreSQL, ALTER TYPE ... ADD VALUE cannot run inside a
-    transaction block. Django migrations run in transactions by default,
-    so this will fail with:
-    "ALTER TYPE ... ADD cannot run inside a transaction block"
+    Django migrations run in a transaction by default. PostgreSQL 12+
+    accepts ALTER TYPE ... ADD VALUE there, but the new value cannot be used
+    until the transaction commits ("unsafe use of new value"), so a later
+    operation in the same migration that uses it fails. PostgreSQL 11 and
+    older reject the statement inside a transaction outright.
 
     Safe pattern:
     Use atomic=False on the migration class, or use a separate
@@ -187,8 +188,8 @@ class EnumAddValueInTransactionRule(BaseRule):
     """
 
     rule_id = "SM012"
-    severity = Severity.ERROR
-    description = "Adding enum value in transaction will fail in PostgreSQL"
+    severity = Severity.WARNING
+    description = "Enum value added in a transaction cannot be used before commit"
     db_vendors = ["postgresql"]
 
     # Patterns that indicate adding enum value. The type name may be
@@ -237,8 +238,12 @@ class EnumAddValueInTransactionRule(BaseRule):
                         operation=operation,
                         migration=migration,
                         message=(
-                            "ALTER TYPE ADD VALUE cannot run inside a transaction. "
-                            "Set atomic=False on the Migration class."
+                            "ALTER TYPE ... ADD VALUE runs inside the migration's "
+                            "transaction. PostgreSQL 12+ allows that, but the new "
+                            "value cannot be used until the transaction commits, so "
+                            "a later operation in this migration that uses it fails "
+                            "(and PostgreSQL 11 and older reject the statement). Set "
+                            "atomic = False or use the value in a later migration."
                         ),
                     )
 

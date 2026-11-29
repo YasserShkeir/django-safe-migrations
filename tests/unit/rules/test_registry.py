@@ -300,7 +300,7 @@ METADATA = {
     "SM009": ("error", [], None),
     "SM010": ("error", ["postgresql"], None),
     "SM011": ("error", ["postgresql"], None),
-    "SM012": ("error", ["postgresql"], None),
+    "SM012": ("warning", ["postgresql"], None),
     "SM013": ("warning", ["postgresql"], None),
     "SM014": ("warning", [], None),
     "SM015": ("warning", [], None),

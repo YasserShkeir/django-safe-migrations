@@ -139,7 +139,8 @@ SM012_CASES = [
             sql="ALTER TYPE status_enum ADD VALUE 'pending'",
             reverse_sql=migrations.RunSQL.noop,
         ),
-        "atomic=False",
+        "atomic = False",
+        "cannot be used until the transaction commits",
     ),
     silent(
         "ignores_regular_sql",

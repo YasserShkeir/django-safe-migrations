@@ -40,7 +40,7 @@ Django Safe Migrations analyzes your Django migrations and warns you about opera
 | SM009   | `add_unique_constraint`            | ERROR    | Adding unique constraint requires full table scan                    |
 | SM010   | `index_not_concurrent`             | ERROR    | Index creation without CONCURRENTLY (PostgreSQL)                     |
 | SM011   | `unique_constraint_not_concurrent` | ERROR    | Unique constraint without concurrent index                           |
-| SM012   | `enum_add_value_transaction`       | ERROR    | Adding enum value inside transaction (PostgreSQL)                    |
+| SM012   | `enum_add_value_transaction`       | WARNING  | Adding enum value inside transaction (PostgreSQL)                    |
 | SM013   | `alter_varchar_length`             | WARNING  | Decreasing VARCHAR length rewrites table (PostgreSQL)                |
 | SM014   | `rename_model`                     | WARNING  | Model rename may break FKs and external references                   |
 | SM015   | `alter_unique_together`            | WARNING  | Deprecated in favor of UniqueConstraint                              |
