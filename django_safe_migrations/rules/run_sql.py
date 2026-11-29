@@ -40,6 +40,11 @@ def _split_sql_statements(sql: object) -> list[str]:
     return statements
 
 
+def _runsql_statements(operation: object) -> list[str]:
+    """Return the SQL statements of a ``RunSQL`` operation, in order."""
+    return _split_sql_statements(getattr(operation, "sql", ""))
+
+
 class RunSQLWithoutReverseRule(BaseRule):
     """Detect RunSQL without reverse_sql defined.
 
@@ -577,13 +582,9 @@ class RunPythonNoBatchingRule(BaseRule):
         if code_func is None:
             return None
 
-        # Try to get the source code
-        try:
-            import inspect
-
-            source = inspect.getsource(code_func)
-        except (OSError, TypeError):
-            # Can't get source (e.g., lambda, built-in, or file not available)
+        # Can't get source (e.g., lambda, built-in, or file not available)
+        source = _get_runpython_source(code_func)
+        if source is None:
             return None
 
         # Check for .all() without iterator or batching
@@ -715,7 +716,7 @@ class RequireLockTimeoutRule(BaseRule):
             if op is operation:
                 break  # stop at the current op — later ops can't protect it
             if isinstance(op, migrations.RunSQL):
-                op_text = " ".join(_split_sql_statements(getattr(op, "sql", "")))
+                op_text = " ".join(_runsql_statements(op))
                 if "LOCK_TIMEOUT" in op_text.upper():
                     seen_lock_timeout = True
                     break
@@ -723,7 +724,7 @@ class RequireLockTimeoutRule(BaseRule):
         # Then scan this operation's statements in order: a DDL statement that
         # has no preceding lock_timeout (here or in an earlier op) is unprotected.
         has_unprotected_ddl = False
-        for statement in _split_sql_statements(getattr(operation, "sql", "")):
+        for statement in _runsql_statements(operation):
             stmt_upper = statement.upper()
             if "LOCK_TIMEOUT" in stmt_upper:
                 seen_lock_timeout = True
@@ -819,7 +820,7 @@ class PreferIfExistsRule(BaseRule):
         # still flagged when a sibling statement uses IF [NOT] EXISTS. RunSQL.sql
         # may be a string, a list of strings, or a list of (sql, params) tuples;
         # multi-statement strings are split on ';'.
-        for statement in _split_sql_statements(getattr(operation, "sql", "")):
+        for statement in _runsql_statements(operation):
             stmt_upper = statement.upper()
 
             # CREATE TABLE without IF NOT EXISTS
@@ -906,7 +907,7 @@ class TruncateInRunSQLRule(BaseRule):
         if not isinstance(operation, migrations.RunSQL):
             return None
 
-        for statement in _split_sql_statements(getattr(operation, "sql", "")):
+        for statement in _runsql_statements(operation):
             if re.match(r"TRUNCATE\b", statement, re.IGNORECASE):
                 return self.create_issue(
                     operation=operation,
@@ -943,7 +944,7 @@ class DropDatabaseInRunSQLRule(BaseRule):
         if not isinstance(operation, migrations.RunSQL):
             return None
 
-        for statement in _split_sql_statements(getattr(operation, "sql", "")):
+        for statement in _runsql_statements(operation):
             if re.match(r"DROP\s+(DATABASE|SCHEMA)\b", statement, re.IGNORECASE):
                 return self.create_issue(
                     operation=operation,
@@ -985,7 +986,7 @@ class TransactionNestingInRunSQLRule(BaseRule):
         if not getattr(migration, "atomic", True):
             return None
 
-        for statement in _split_sql_statements(getattr(operation, "sql", "")):
+        for statement in _runsql_statements(operation):
             if re.match(
                 r"(BEGIN|START\s+TRANSACTION|COMMIT|ROLLBACK)\b",
                 statement,
@@ -1029,7 +1030,7 @@ class ConstraintMissingNotValidRule(BaseRule):
         if not isinstance(operation, migrations.RunSQL):
             return None
 
-        for statement in _split_sql_statements(getattr(operation, "sql", "")):
+        for statement in _runsql_statements(operation):
             upper = statement.upper()
             if (
                 re.search(r"\bALTER\s+TABLE\b", upper)

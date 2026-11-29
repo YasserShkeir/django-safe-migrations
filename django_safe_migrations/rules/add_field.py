@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from django.db.migrations import Migration
     from django.db.migrations.operations.base import Operation
 
+#: Field classes Django uses for auto-incrementing primary keys.
+AUTO_FIELD_TYPES = frozenset({"AutoField", "BigAutoField", "SmallAutoField"})
+
 logger = logging.getLogger("django_safe_migrations")
 
 
@@ -69,24 +72,15 @@ class NotNullWithoutDefaultRule(BaseRule):
         if not has_default and hasattr(field, "has_default"):
             has_default = field.has_default()
 
-        # Check for db_default (Django 5.0+)
+        # Check for db_default (Django 5.0+, where NOT_PROVIDED means unset)
         db_default = getattr(field, "db_default", None)
-        if db_default is not None:
-            # db_default uses a sentinel NOT_PROVIDED value in Django 5.0+
-            try:
-                from django.db.models.fields import NOT_PROVIDED as DB_NOT_PROVIDED
-
-                if db_default is not DB_NOT_PROVIDED:
-                    has_default = True
-            except ImportError:
-                # Pre-Django 5.0, db_default doesn't exist
-                has_default = True
+        if db_default is not None and db_default is not NOT_PROVIDED:
+            has_default = True
 
         # Primary keys and auto fields are OK
-        is_auto = getattr(field, "primary_key", False) or field.__class__.__name__ in (
-            "AutoField",
-            "BigAutoField",
-            "SmallAutoField",
+        is_auto = (
+            getattr(field, "primary_key", False)
+            or field.__class__.__name__ in AUTO_FIELD_TYPES
         )
 
         # OneToOneField and ForeignKey with db_constraint=False are special
@@ -601,13 +595,7 @@ class AddFieldWithDefaultRule(BaseRule):
     description = "Adding NOT NULL field with default rewrites all existing rows"
 
     # Auto fields don't need this check
-    AUTO_FIELD_TYPES = frozenset(
-        {
-            "AutoField",
-            "BigAutoField",
-            "SmallAutoField",
-        }
-    )
+    AUTO_FIELD_TYPES = AUTO_FIELD_TYPES
 
     def check(
         self,
@@ -720,13 +708,7 @@ class PreferIdentityRule(BaseRule):
     description = "Consider IDENTITY columns instead of SERIAL on PostgreSQL"
     db_vendors = ["postgresql"]
 
-    AUTO_FIELD_TYPES = frozenset(
-        {
-            "AutoField",
-            "BigAutoField",
-            "SmallAutoField",
-        }
-    )
+    AUTO_FIELD_TYPES = AUTO_FIELD_TYPES
 
     def check(
         self,

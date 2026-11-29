@@ -42,12 +42,14 @@ Example::
 
 from __future__ import annotations
 
+import difflib
 import logging
 from functools import lru_cache
 from typing import Any, Optional
 
 from django.conf import settings
 
+from django_safe_migrations._deprecation import deprecated
 from django_safe_migrations.rules.base import Severity
 
 logger = logging.getLogger("django_safe_migrations")
@@ -276,21 +278,31 @@ def get_severity_overrides() -> dict[str, Severity]:
     config = get_config()
     raw_overrides = config.get("RULE_SEVERITY", {})
 
-    # Convert string severity names to Severity enum
     overrides: dict[str, Severity] = {}
-    for rule_id, severity_str in raw_overrides.items():
-        if isinstance(severity_str, str):
-            try:
-                overrides[rule_id] = Severity(severity_str.lower())
-            except ValueError:
-                # Try matching by name
-                severity_str_upper = severity_str.upper()
-                if hasattr(Severity, severity_str_upper):
-                    overrides[rule_id] = getattr(Severity, severity_str_upper)
-        elif isinstance(severity_str, Severity):
-            overrides[rule_id] = severity_str
-
+    for rule_id, value in raw_overrides.items():
+        severity = _parse_severity(value)
+        if severity is not None:
+            overrides[rule_id] = severity
     return overrides
+
+
+def _parse_severity(value: object) -> Optional[Severity]:
+    """Read a RULE_SEVERITY value: a Severity, or its name in any case.
+
+    Args:
+        value: The configured value.
+
+    Returns:
+        The Severity, or None for anything else (which is then ignored).
+    """
+    if isinstance(value, Severity):
+        return value
+    if isinstance(value, str):
+        try:
+            return Severity(value.lower())
+        except ValueError:
+            return None
+    return None
 
 
 def get_excluded_apps() -> list[str]:
@@ -377,6 +389,7 @@ def get_rules_in_category(category: str) -> list[str]:
     return RULE_CATEGORIES.get(category, [])
 
 
+@deprecated("django_safe_migrations.conf.get_all_categories", "list(RULE_CATEGORIES)")
 def get_all_categories() -> list[str]:
     """Get all available category names.
 
@@ -601,17 +614,9 @@ def get_rule_severity_for_app(
         app_config = get_app_config(app_label)
         app_severity = app_config.get("RULE_SEVERITY", {})
         if rule_id in app_severity:
-            severity_str = app_severity[rule_id]
-            if isinstance(severity_str, str):
-                try:
-                    return Severity(severity_str.lower())
-                except ValueError:
-                    if hasattr(Severity, severity_str.upper()):
-                        result = getattr(Severity, severity_str.upper())
-                        if isinstance(result, Severity):
-                            return result
-            elif isinstance(severity_str, Severity):
-                return severity_str
+            severity = _parse_severity(app_severity[rule_id])
+            if severity is not None:
+                return severity
 
     # Fall back to global severity
     return get_rule_severity(rule_id, default)
@@ -622,6 +627,7 @@ def get_rule_severity_for_app(
 # -----------------------------------------------------------------------------
 
 
+@deprecated("django_safe_migrations.conf._string_similarity")
 def _string_similarity(s1: str, s2: str) -> float:
     """Calculate simple string similarity ratio.
 
@@ -657,28 +663,22 @@ def _string_similarity(s1: str, s2: str) -> float:
 
 
 def _find_similar(
-    name: str, valid_names: set[str], threshold: float = 0.5
+    name: str, valid_names: set[str], threshold: float = 0.6
 ) -> str | None:
-    """Find the most similar valid name if above threshold.
+    """Find the closest valid name, for a "Did you mean" hint.
 
     Args:
         name: The potentially invalid name.
         valid_names: Set of valid names to compare against.
-        threshold: Minimum similarity score to suggest (0-1).
+        threshold: Minimum :class:`difflib.SequenceMatcher` ratio (0-1).
 
     Returns:
-        The most similar valid name, or None if none above threshold.
+        The most similar valid name, or None if none reaches the threshold.
     """
-    best_match = None
-    best_score = threshold
-
-    for valid_name in valid_names:
-        score = _string_similarity(name, valid_name)
-        if score > best_score:
-            best_score = score
-            best_match = valid_name
-
-    return best_match
+    matches = difflib.get_close_matches(
+        name, sorted(valid_names), n=1, cutoff=threshold
+    )
+    return matches[0] if matches else None
 
 
 def validate_config() -> list[str]:

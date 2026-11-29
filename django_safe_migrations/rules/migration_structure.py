@@ -9,7 +9,10 @@ from typing import TYPE_CHECKING, Optional
 from django.db import migrations
 
 from django_safe_migrations.rules.base import BaseRule, Issue, Severity
-from django_safe_migrations.rules.run_sql import _split_sql_statements
+from django_safe_migrations.rules.run_sql import (  # noqa: F401
+    _runsql_statements,
+    _split_sql_statements,
+)
 
 if TYPE_CHECKING:
     from django.db.migrations import Migration
@@ -55,7 +58,7 @@ def _is_data_op(operation: object) -> bool:
     if isinstance(operation, migrations.RunPython):
         return True
     if isinstance(operation, migrations.RunSQL):
-        for statement in _split_sql_statements(getattr(operation, "sql", "")):
+        for statement in _runsql_statements(operation):
             if _DML_RE.match(statement):
                 return True
     return False

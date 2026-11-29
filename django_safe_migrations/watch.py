@@ -7,10 +7,13 @@ Requires the ``watchdog`` package (optional dependency)::
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
+
+from django_safe_migrations._deprecation import deprecated
 
 if TYPE_CHECKING:
     from watchdog.events import FileSystemEvent
@@ -26,17 +29,20 @@ except ImportError:
     class FileSystemEventHandler:  # type: ignore[no-redef]
         """Stub for missing watchdog."""
 
-        pass
+    # The ignore codes differ with and without watchdog's type hints.
+    Observer = None  # type: ignore[assignment,misc,unused-ignore]
 
-    Observer = None
 
-
+@deprecated(
+    "django_safe_migrations.watch.has_watchdog",
+    'importlib.util.find_spec("watchdog") is not None',
+)
 def has_watchdog() -> bool:
     """Return True if watchdog is installed."""
     return _HAS_WATCHDOG
 
 
-class MigrationFileHandler(FileSystemEventHandler):  # type: ignore[misc]
+class MigrationFileHandler(FileSystemEventHandler):  # type: ignore[misc,unused-ignore]
     """Watches for changes to migration files and triggers a callback."""
 
     def __init__(self, callback: Callable[[], None]) -> None:  # noqa: D107
@@ -51,10 +57,11 @@ class MigrationFileHandler(FileSystemEventHandler):  # type: ignore[misc]
         """
         if event.is_directory:
             return
-        if str(event.src_path).endswith(".py") and "/migrations/" in str(
-            event.src_path
-        ):
-            print(f"\nChange detected: {event.src_path}", file=sys.stderr)
+        path = event.src_path
+        if isinstance(path, bytes):
+            path = os.fsdecode(path)
+        if path.endswith(".py") and "/migrations/" in path:
+            print(f"\nChange detected: {path}", file=sys.stderr)
             self.callback()
 
     def on_created(self, event: FileSystemEvent) -> None:

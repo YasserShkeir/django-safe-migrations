@@ -72,7 +72,7 @@ hides a skipped check.
 
 from __future__ import annotations
 
-import ast
+import ast  # noqa: F401 -- kept importable from this module
 import io
 import logging
 import os
@@ -81,6 +81,8 @@ import tokenize
 from dataclasses import dataclass
 from enum import Enum, unique
 from typing import TYPE_CHECKING, Any, Iterable, Optional
+
+from django_safe_migrations._deprecation import deprecated
 
 logger = logging.getLogger("django_safe_migrations")
 
@@ -513,34 +515,17 @@ def _tokenize_comments(
 
 
 def _operation_start_lines(source: str) -> Optional[tuple[list[int], int]]:
-    """Locate the entries of ``Migration.operations``.
+    """Locate the entries of ``Migration.operations``, or None.
 
-    Mirrors how the analyzer locates operations
-    (:func:`django_safe_migrations.utils.get_operation_line_number`).
-
-    Args:
-        source: The file's source text.
-
-    Returns:
-        ``(first line of each operation, line of the operations assignment)``,
-        or None when the list cannot be found.
+    The same locator the analyzer uses for operation line numbers
+    (:func:`django_safe_migrations.utils.operation_start_lines`).
     """
+    from django_safe_migrations.utils import operation_start_lines
+
     try:
-        tree = ast.parse(source)
+        return operation_start_lines(source)
     except (SyntaxError, ValueError):
         return None
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == "Migration":
-            for item in node.body:
-                if not isinstance(item, ast.Assign):
-                    continue
-                if any(
-                    isinstance(t, ast.Name) and t.id == "operations"
-                    for t in item.targets
-                ) and isinstance(item.value, ast.List):
-                    starts = [element.lineno for element in item.value.elts]
-                    return starts, item.lineno
-    return None
 
 
 def _place_directives(
@@ -834,6 +819,10 @@ def _warn_lenient(
     )
 
 
+@deprecated(
+    "django_safe_migrations.suppression.is_operation_suppressed",
+    "find_operation_suppression(...) is not None",
+)
 def is_operation_suppressed(
     file_path: str,
     operation_line: int,
@@ -879,6 +868,10 @@ def find_migration_suppression(
     return None
 
 
+@deprecated(
+    "django_safe_migrations.suppression.is_migration_suppressed",
+    "find_migration_suppression(...) is not None",
+)
 def is_migration_suppressed(
     rule_id: str,
     suppressions: dict[int, Suppression],
@@ -927,6 +920,10 @@ def find_suppression(
     )
 
 
+@deprecated(
+    "django_safe_migrations.suppression.get_suppression_reason",
+    "find_operation_suppression(...).reason",
+)
 def get_suppression_reason(
     file_path: str,
     operation_line: int,

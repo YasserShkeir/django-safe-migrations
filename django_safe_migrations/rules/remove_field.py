@@ -72,7 +72,6 @@ class DropColumnUnsafeRule(BaseRule):
             A multi-line string with the suggested safe pattern.
         """
         field_name = getattr(operation, "name", "field_name")
-        _ = getattr(operation, "model_name", "model")  # For future use
 
         return f"""Safe pattern for dropping a column (expand/contract):
 

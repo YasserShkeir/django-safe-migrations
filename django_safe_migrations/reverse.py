@@ -56,7 +56,6 @@ def _check_operation_reverse(operation: object) -> Optional[Issue]:
     Returns:
         An :class:`Issue` describing the danger on rollback, else ``None``.
     """
-    from django.db import migrations
     from django.db.migrations import operations as ops
 
     # AddField -> reverse drops the column (and its data).
@@ -138,8 +137,6 @@ def _check_operation_reverse(operation: object) -> Optional[Issue]:
             ),
         )
 
-    # Silence the unused import when none of the branches matched.
-    del migrations
     return None
 
 

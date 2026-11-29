@@ -57,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Previously `--check-reverse` findings were reported regardless.
 - Migrations containing suppression comments are no longer served from (or
   written to) `--cache`, so the suppression report is complete on every run.
+- Configuration warnings pick their "Did you mean ...?" hint with
+  `difflib`, so the suggested name can differ from earlier releases for the
+  same typo.
+- Each migration file is parsed once per run to locate its operations,
+  instead of once per operation.
 
 ### Deprecated
 
@@ -69,6 +74,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning names the directive, the operation and the strict form to use
   (`ignore SM001 -- reviewed by DBA`, or moving the directive onto the
   operation it should cover).
+- These functions have no caller in the package and are not documented. They
+  still work, emit a `DeprecationWarning`, and will be removed in 1.0:
+  - `django_safe_migrations.utils.is_postgres()`, `is_mysql()`,
+    `is_sqlite()` (use `get_db_vendor()`), `get_app_migrations()`,
+    `get_unapplied_migrations()` (use
+    `MigrationAnalyzer().analyze_new_migrations()`) and
+    `get_operation_column_number()`;
+  - `django_safe_migrations.conf.get_all_categories()` (use
+    `list(RULE_CATEGORIES)`);
+  - `django_safe_migrations.rules.get_rules_for_db()` (use
+    `get_all_rules(db_vendor)`);
+  - `django_safe_migrations.suppression.is_operation_suppressed()`,
+    `is_migration_suppressed()` and `get_suppression_reason()` (use
+    `find_operation_suppression()` / `find_migration_suppression()`);
+  - `django_safe_migrations.watch.has_watchdog()`.
 
 ### Fixed
 
