@@ -22,8 +22,10 @@ warnings_as_errors = ["SM002", "SM003"]
 ## Linting at generation time and blocking migrate
 
 - **`makemigrations` linting** — once the app is installed, `makemigrations`
-  analyses newly generated migrations and warns about safety issues. It is
-  warn-only by default; pass `--lint-strict` to fail, or `--no-lint` to skip.
+  analyses newly generated migrations and warns about safety issues on stderr
+  (stdout keeps Django's own output, so `--scriptable` prints only the new
+  file paths). It is warn-only by default; pass `--lint-strict` to fail, or
+  `--no-lint` (or `LINT_ON_MAKEMIGRATIONS = False`, below) to skip.
 - **`migrate` blocking** — set `BLOCK_UNSAFE = True` (below) to register a Django
   system check that prevents `migrate` from running while a migration that is
   not yet applied has an ERROR-level issue.
@@ -227,6 +229,18 @@ SAFE_MIGRATIONS = {
   comments apply as in `check_migrations`.
 - On a fresh database every migration is unapplied; list known issues in a
   baseline (below) so they do not block it.
+
+### `LINT_ON_MAKEMIGRATIONS`
+
+Set to `False` to stop `makemigrations` linting the migrations it creates (the
+same as passing `--no-lint` every time). `--lint-strict` still lints. Default
+`True`:
+
+```python
+SAFE_MIGRATIONS = {
+    "LINT_ON_MAKEMIGRATIONS": False,
+}
+```
 
 ### `BASELINE`
 

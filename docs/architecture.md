@@ -82,8 +82,9 @@ python manage.py check_migrations myapp
 Installing the app also adds two hooks into Django itself:
 
 - `management/commands/makemigrations.py` overrides `makemigrations` so newly
-  generated migrations are linted (warn-only by default; `--lint-strict` to fail,
-  `--no-lint` to skip).
+  generated migrations are linted, with output on stderr (warn-only by default;
+  `--lint-strict` to fail, `--no-lint` or `LINT_ON_MAKEMIGRATIONS = False` to
+  skip).
 - `checks.py` registers an opt-in system check (`BLOCK_UNSAFE`), tagged
   `database`, that reports ERROR-level issues in unapplied migrations as Django
   system-check errors, so `migrate` refuses to run.

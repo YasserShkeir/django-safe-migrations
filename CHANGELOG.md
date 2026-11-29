@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`LINT_ON_MAKEMIGRATIONS` setting** (default `True`). Set it to `False` to
+  stop `makemigrations` linting, the same as `--no-lint` on every run;
+  `--lint-strict` still lints.
 - **`BASELINE` setting.** Path to a baseline file whose issues do not block
   `migrate` under `BLOCK_UNSAFE` (needed on a fresh database, where every
   migration is unapplied). `check_migrations` still takes `--baseline`.
@@ -101,6 +104,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`makemigrations` lint output goes to stderr.** It was written to stdout,
+  after Django's own output, so `makemigrations --scriptable` (which should
+  print only the new file paths) printed the lint report too. Scripts that read
+  the lint report from stdout must read stderr instead.
 - **`--watch` applies the other options.** Each run ignored every other
   option and printed a console report of all apps. It now runs the command
   with the options given (app labels, `--format`, `--output`,
