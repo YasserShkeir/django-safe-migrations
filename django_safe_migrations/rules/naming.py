@@ -323,6 +323,22 @@ MYSQL_RESERVED = frozenset(
 )
 
 
+def _column_name(name: str, field: object) -> str | None:
+    """Return the database column a field creates, or None (many-to-many).
+
+    ``db_column`` when set; ``<name>_id`` for a ForeignKey or OneToOneField;
+    otherwise the field name.
+    """
+    db_column = getattr(field, "db_column", None)
+    if db_column:
+        return str(db_column)
+    if getattr(field, "many_to_many", False):
+        return None
+    if getattr(field, "many_to_one", False) or getattr(field, "one_to_one", False):
+        return f"{name}_id"
+    return name
+
+
 class ReservedKeywordColumnRule(BaseRule):
     """Detect column names that are SQL reserved keywords.
 
@@ -362,13 +378,13 @@ class ReservedKeywordColumnRule(BaseRule):
         # Check AddField operations
         db_vendor: str | None = kwargs.get("db_vendor")  # type: ignore[assignment]
         if isinstance(operation, migrations.AddField):
-            field_name = operation.name.lower()
-            if self._is_reserved_keyword(field_name, db_vendor):
+            column = _column_name(operation.name, operation.field)
+            if column and self._is_reserved_keyword(column.lower(), db_vendor):
                 return self.create_issue(
                     operation=operation,
                     migration=migration,
                     message=(
-                        f"Column name '{operation.name}' on "
+                        f"Column name '{column}' on "
                         f"'{operation.model_name}' is a SQL reserved keyword"
                     ),
                 )
@@ -376,9 +392,10 @@ class ReservedKeywordColumnRule(BaseRule):
         # Check CreateModel operations for all fields
         if isinstance(operation, migrations.CreateModel):
             reserved_fields = []
-            for field_name, _field in operation.fields:
-                if self._is_reserved_keyword(field_name.lower(), db_vendor):
-                    reserved_fields.append(field_name)
+            for field_name, field in operation.fields:
+                column = _column_name(field_name, field)
+                if column and self._is_reserved_keyword(column.lower(), db_vendor):
+                    reserved_fields.append(column)
 
             if reserved_fields:
                 fields_str = ", ".join(f"'{f}'" for f in reserved_fields)

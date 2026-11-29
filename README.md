@@ -40,10 +40,10 @@ Django Safe Migrations analyzes your Django migrations and warns you about opera
 | SM009   | `add_unique_constraint`            | ERROR    | Adding unique constraint requires full table scan                    |
 | SM010   | `index_not_concurrent`             | ERROR    | Index creation without CONCURRENTLY (PostgreSQL)                     |
 | SM011   | `unique_constraint_not_concurrent` | ERROR    | Unique constraint without concurrent index                           |
-| SM012   | `enum_add_value_transaction`       | ERROR    | Adding enum value inside transaction (PostgreSQL)                    |
+| SM012   | `enum_add_value_transaction`       | WARNING  | Adding enum value inside transaction (PostgreSQL)                    |
 | SM013   | `alter_varchar_length`             | WARNING  | Decreasing VARCHAR length rewrites table (PostgreSQL)                |
 | SM014   | `rename_model`                     | WARNING  | Model rename may break FKs and external references                   |
-| SM015   | `alter_unique_together`            | WARNING  | Deprecated in favor of UniqueConstraint                              |
+| SM015   | `alter_unique_together`            | WARNING  | Builds a unique index; prefer UniqueConstraint                       |
 | SM016   | `run_python_no_reverse`            | INFO     | RunPython without reverse_code is not reversible                     |
 | SM017   | `add_check_constraint`             | WARNING  | Check constraint validates all existing rows (PostgreSQL)            |
 | SM018   | `concurrent_in_atomic_migration`   | ERROR    | Concurrent index operations require atomic=False                     |
@@ -61,7 +61,7 @@ Django Safe Migrations analyzes your Django migrations and warns you about opera
 | SM030   | `require_concurrent_index_delete`  | ERROR    | Index removal without CONCURRENTLY locks table (PostgreSQL)          |
 | SM031   | `prefer_text_over_varchar`         | INFO     | Consider TextField over CharField on PostgreSQL                      |
 | SM032   | `prefer_timestamptz`               | INFO     | DateTimeField without USE_TZ stores naive datetimes                  |
-| SM033   | `adding_field_with_default`        | WARNING  | NOT NULL field with Python default rewrites all rows                 |
+| SM033   | `adding_field_with_default`        | INFO     | NOT NULL field with a default rewrites rows on older databases       |
 | SM034   | `prefer_identity`                  | INFO     | Consider IDENTITY columns on PostgreSQL (Django < 4.0)               |
 | SM035   | `require_lock_timeout`             | INFO     | DDL in RunSQL should set lock_timeout                                |
 | SM036   | `prefer_if_exists`                 | INFO     | Use IF [NOT] EXISTS in CREATE/DROP TABLE                             |
@@ -376,6 +376,7 @@ Some rules only apply to PostgreSQL:
 | SM030 | Yes             | `RemoveIndexConcurrently` is PostgreSQL-specific           |
 | SM031 | Yes             | TEXT vs VARCHAR optimization is PostgreSQL-specific        |
 | SM034 | Yes             | IDENTITY columns are PostgreSQL-specific                   |
+| SM035 | Yes             | `SET lock_timeout` is PostgreSQL syntax                    |
 
 For MySQL, SQLite, or other databases, these rules are automatically skipped.
 

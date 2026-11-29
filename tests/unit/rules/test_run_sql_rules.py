@@ -22,6 +22,18 @@ from django_safe_migrations.rules.run_sql import (
 )
 from tests.conftest import MockMigration
 from tests.unit.rules.cases import assert_case, fires, silent
+from tests.unit.rules.fixtures import module_level_model_import as module_level
+
+
+def _bulk_update_all(apps, schema_editor):
+    User = apps.get_model("testapp", "User")
+    User.objects.all().update(is_active=True)
+
+
+def _bulk_delete_all(apps, schema_editor):
+    Log = apps.get_model("testapp", "Log")
+    Log.objects.all().delete()
+
 
 _LOCK_TIMEOUT = migrations.RunSQL(
     sql="SET lock_timeout = '5s'", reverse_sql=migrations.RunSQL.noop
@@ -139,7 +151,8 @@ SM012_CASES = [
             sql="ALTER TYPE status_enum ADD VALUE 'pending'",
             reverse_sql=migrations.RunSQL.noop,
         ),
-        "atomic=False",
+        "atomic = False",
+        "cannot be used until the transaction commits",
     ),
     silent(
         "ignores_regular_sql",
@@ -229,6 +242,42 @@ def test_sm016(operation, expected, contains, ctx):
 
 
 SM024_CASES = [
+    # Regressions: the (sql, params) form is the safe, parameterised one.
+    silent(
+        "allows_sql_params_tuple",
+        migrations.RunSQL(
+            [("UPDATE app_item SET status = %s WHERE status = %s", ["a", "b"])],
+            migrations.RunSQL.noop,
+        ),
+    ),
+    # '{...}' JSON paths and array literals are data.
+    silent(
+        "allows_jsonb_set_path",
+        migrations.RunSQL(
+            "UPDATE app_user SET data = jsonb_set(data, '{address}', "
+            "to_jsonb(city)) WHERE city IS NOT NULL",
+            "",
+        ),
+    ),
+    silent(
+        "allows_jsonb_path_operator",
+        migrations.RunSQL("SELECT data #>> '{address}' FROM app_user", ""),
+    ),
+    silent(
+        "allows_array_literal_cast",
+        migrations.RunSQL("UPDATE app_user SET tags = '{admin}'::text[]", ""),
+    ),
+    fires(
+        "flags_format_placeholder_in_quotes",
+        migrations.RunSQL("SELECT * FROM t WHERE name = '{name}'", ""),
+    ),
+    fires(
+        "flags_plain_string_next_to_params_tuple",
+        migrations.RunSQL(
+            [("UPDATE t SET a = %s", [1]), "DELETE FROM t WHERE id = %s"],
+            migrations.RunSQL.noop,
+        ),
+    ),
     fires(
         "detects_percent_s_formatting",
         migrations.RunSQL(
@@ -302,6 +351,15 @@ def test_sm024(operation, expected, contains, ctx):
 
 
 SM026_CASES = [
+    # Regressions: bulk update/delete through .all() load no rows.
+    silent(
+        "allows_all_update",
+        migrations.RunPython(_bulk_update_all, migrations.RunPython.noop),
+    ),
+    silent(
+        "allows_all_delete",
+        migrations.RunPython(_bulk_delete_all, migrations.RunPython.noop),
+    ),
     fires(
         "detects_all_without_iterator",
         migrations.RunPython(migrate_data),
@@ -556,6 +614,10 @@ def test_sm036(operation, expected, contains, ctx):
 
 
 SM048_CASES = [
+    silent(
+        "ignores_truncate_after_semicolon_in_string",
+        migrations.RunSQL("INSERT INTO log VALUES ('done; TRUNCATE')", ""),
+    ),
     fires(
         "flags_truncate",
         migrations.RunSQL("TRUNCATE TABLE users", reverse_sql=migrations.RunSQL.noop),
@@ -591,6 +653,21 @@ def test_sm050(operation, expected, contains, ctx):
 
 
 SM049_CASES = [
+    # Regression: BEGIN/END inside a dollar-quoted PL/pgSQL body is not
+    # transaction control.
+    silent(
+        "allows_plpgsql_function_body",
+        migrations.RunSQL(
+            "CREATE FUNCTION touch() RETURNS trigger AS $$ "
+            "DECLARE ts timestamptz; BEGIN NEW.updated := now(); RETURN NEW; END; "
+            "$$ LANGUAGE plpgsql;",
+            "DROP FUNCTION touch()",
+        ),
+    ),
+    silent(
+        "allows_begin_inside_string_literal",
+        migrations.RunSQL("INSERT INTO log VALUES ('step; BEGIN')", ""),
+    ),
     fires(
         "flags_begin_in_atomic", migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT")
     ),
@@ -643,6 +720,19 @@ def test_sm047(operation, expected, contains, ctx):
 
 
 SM037_CASES = [
+    # Regressions: the model imported at the top of the migration module.
+    fires(
+        "flags_module_level_model_import",
+        migrations.RunPython(module_level.uses_imported_model),
+    ),
+    silent(
+        "allows_module_level_django_db_models_import",
+        migrations.RunPython(module_level.uses_only_query_expressions),
+    ),
+    silent(
+        "allows_unused_module_level_import",
+        migrations.RunPython(module_level.does_not_use_it),
+    ),
     fires(
         "flags_direct_model_import",
         migrations.RunPython(forward, migrations.RunPython.noop),

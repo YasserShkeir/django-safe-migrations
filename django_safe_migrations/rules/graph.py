@@ -20,9 +20,9 @@ class MissingMergeMigrationRule(BaseRule):
     results in multiple "leaf" migrations, which Django cannot apply
     without a merge migration.
 
-    This is a graph-level check, not an operation-level check.
-    The ``check()`` method always returns None; use ``check_graph()``
-    for the actual detection.
+    This is a graph-level check, not an operation-level check: the analyzer
+    calls ``check_graph()`` once per app when it analyses a whole app
+    (``analyze_app`` / ``analyze_all``); ``check()`` always returns None.
     """
 
     rule_id = "SM027"

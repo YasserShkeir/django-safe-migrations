@@ -7,6 +7,32 @@ from django_safe_migrations.rules.naming import ReservedKeywordColumnRule
 from tests.unit.rules.cases import assert_case, fires, silent
 
 SM019_CASES = [
+    # Regressions: the rule checks the column, not the field name.
+    silent(
+        "allows_relation_named_user",  # its column is user_id
+        migrations.AddField(
+            model_name="profile",
+            name="user",
+            field=models.OneToOneField("auth.User", on_delete=models.CASCADE),
+        ),
+    ),
+    fires(
+        "detects_reserved_db_column",
+        migrations.AddField(
+            model_name="item",
+            name="position",
+            field=models.IntegerField(db_column="order", null=True),
+        ),
+        "'order'",
+    ),
+    silent(
+        "allows_reserved_field_name_with_safe_db_column",
+        migrations.AddField(
+            model_name="item",
+            name="order",
+            field=models.IntegerField(db_column="sort_order", null=True),
+        ),
+    ),
     fires(
         "detects_reserved_keyword_in_addfield",
         migrations.AddField(
@@ -17,20 +43,19 @@ SM019_CASES = [
         "order",
         icontains=("reserved",),
     ),
-    fires(
-        "detects_user_as_reserved_keyword",
+    silent(
+        "allows_foreign_key_named_user",
         migrations.AddField(
             model_name="profile",
-            name="user",  # Reserved in PostgreSQL
+            name="user",  # its column is user_id, which is not reserved
             field=models.ForeignKey(
                 to="auth.User",
                 on_delete=models.CASCADE,
             ),
         ),
-        "user",
     ),
-    fires(
-        "detects_group_as_reserved_keyword",
+    silent(
+        "allows_foreign_key_named_group",
         migrations.AddField(
             model_name="membership",
             name="group",
@@ -39,7 +64,6 @@ SM019_CASES = [
                 on_delete=models.CASCADE,
             ),
         ),
-        "group",
     ),
     fires(
         "detects_select_as_reserved_keyword",

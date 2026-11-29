@@ -86,7 +86,6 @@ DETECTED = [
     ("sqlite", "SM007", "0006_run_sql_no_reverse"),
     ("sqlite", "SM009", "0008_unique_constraint"),
     ("sqlite", "SM016", "0009_run_python_no_reverse"),
-    ("sqlite", "SM019", "0001_initial"),
     ("sqlite", "SM019", "0013_reserved_keyword_field"),
     ("sqlite", "SM020", "0014_alterfield_null_false"),
     ("sqlite", "SM022", "0016_expensive_default"),
@@ -97,13 +96,13 @@ DETECTED = [
     ("sqlite", "SM028", "0021_autofield_primary_key"),
     ("sqlite", "SM029", "0022_drop_not_null"),
     ("sqlite", "SM033", "0024_field_with_default"),
-    ("sqlite", "SM035", "0025_run_sql_no_lock_timeout"),
     ("sqlite", "SM036", "0026_create_table_no_if_exists"),
     ("postgresql", "SM010", "0004_unsafe_index"),
     ("postgresql", "SM011", "0008_unique_constraint"),
     ("postgresql", "SM021", "0015_alterfield_unique"),
     ("postgresql", "SM030", "0023_remove_index"),
     ("postgresql", "SM031", "0002_unsafe_not_null"),
+    ("postgresql", "SM035", "0025_run_sql_no_lock_timeout"),
     ("no_tz", "SM032", "0016_expensive_default"),
 ]
 
@@ -115,15 +114,13 @@ NOT_DETECTED = [
     # PostgreSQL-only rules do not run for SQLite.
     ("sqlite", "SM010", "0004_unsafe_index"),
     ("sqlite", "SM031", "0002_unsafe_not_null"),
+    ("sqlite", "SM035", "0025_run_sql_no_lock_timeout"),
+    # Profile.user is a OneToOneField: its column is user_id.
+    ("sqlite", "SM019", "0001_initial"),
     # SM032 needs USE_TZ=False.
     ("sqlite", "SM032", "0016_expensive_default"),
-    # A ManyToManyField needs no default (audit finding; fixed with SM001).
-    pytest.param(
-        "sqlite",
-        "SM001",
-        "0017_manytomany_field",
-        marks=pytest.mark.xfail(strict=True, reason="SM001 fires on M2M AddField"),
-    ),
+    # A ManyToManyField needs no default.
+    ("sqlite", "SM001", "0017_manytomany_field"),
 ]
 
 
@@ -432,14 +429,14 @@ def test_diff_skips_unresolvable_migration():
 def test_since_commit_analyzes_only_committed_migrations():
     with patch(
         "django_safe_migrations.diff.get_committed_apps_and_migrations",
-        return_value=[("testapp", "0001_initial")],
+        return_value=[("testapp", "0005_drop_column")],
     ) as committed:
         result = run(since_commit="abc123", format="json")
 
     committed.assert_called_once_with("abc123")
     issues = result.json()["issues"]
     assert issues
-    assert {i["migration_name"] for i in issues} == {"0001_initial"}
+    assert {i["migration_name"] for i in issues} == {"0005_drop_column"}
 
 
 def test_diff_and_since_commit_are_mutually_exclusive():

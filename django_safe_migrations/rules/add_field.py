@@ -59,6 +59,13 @@ class NotNullWithoutDefaultRule(BaseRule):
 
         field = operation.field
 
+        # A ManyToManyField adds a join table, not a column, and a
+        # GeneratedField is computed by the database: neither needs a default.
+        if getattr(field, "many_to_many", False) or (
+            field.__class__.__name__ == "GeneratedField"
+        ):
+            return None
+
         # Check if field is NOT NULL (null=False is default)
         is_not_null = not getattr(field, "null", False)
 
@@ -591,8 +598,8 @@ class AddFieldWithDefaultRule(BaseRule):
     """
 
     rule_id = "SM033"
-    severity = Severity.WARNING
-    description = "Adding NOT NULL field with default rewrites all existing rows"
+    severity = Severity.INFO
+    description = "NOT NULL field with a default rewrites rows on older databases"
 
     # Auto fields don't need this check
     AUTO_FIELD_TYPES = AUTO_FIELD_TYPES
@@ -645,9 +652,11 @@ class AddFieldWithDefaultRule(BaseRule):
             migration=migration,
             message=(
                 f"Adding NOT NULL field '{operation.name}' on "
-                f"'{operation.model_name}' with a default value will rewrite "
-                "all existing rows. On large tables, add as nullable first, "
-                "backfill, then set NOT NULL."
+                f"'{operation.model_name}' with a default value. PostgreSQL 11+ "
+                "and MySQL 8.0.12+ add a constant default without rewriting the "
+                "table; older versions, and SQLite (where Django rebuilds the "
+                "table), rewrite every existing row. On large tables there, add "
+                "the field as nullable, backfill, then set NOT NULL."
             ),
         )
 

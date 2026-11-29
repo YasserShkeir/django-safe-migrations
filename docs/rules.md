@@ -534,7 +534,7 @@ ______________________________________________________________________
 
 ## SM012: Enum Add Value in Transaction
 
-**Severity:** ERROR
+**Severity:** WARNING (ERROR before 0.8)
 
 **Databases:** PostgreSQL only
 
@@ -551,11 +551,16 @@ migrations.RunSQL(
 
 ### Why it's dangerous
 
-PostgreSQL does not allow `ALTER TYPE ... ADD VALUE` inside a transaction block. Running this migration will cause:
+Since PostgreSQL 12, `ALTER TYPE ... ADD VALUE` may run inside a transaction
+block, but the new value cannot be used until that transaction commits. A
+later operation in the same (atomic) migration that uses the value fails with:
 
 ```
-ERROR: ALTER TYPE ... ADD VALUE cannot run inside a transaction block
+ERROR: unsafe use of new value "pending" of enum type status_enum
+HINT: New enum values must be committed before they can be used.
 ```
+
+PostgreSQL 11 and older reject the statement inside a transaction block.
 
 ### Safe pattern
 
@@ -747,10 +752,10 @@ ______________________________________________________________________
 
 ### What it detects
 
-Using the deprecated `AlterUniqueTogether` operation:
+An `AlterUniqueTogether` operation that adds a uniqueness requirement:
 
 ```python
-# WARNING - deprecated
+# WARNING
 migrations.AlterUniqueTogether(
     name='user',
     unique_together={('email', 'tenant_id')},
@@ -759,11 +764,12 @@ migrations.AlterUniqueTogether(
 
 ### Why it's dangerous
 
-`unique_together` is deprecated since Django 4.0. Using it:
+`unique_together` is not deprecated (`index_together` was), but Django's
+documentation recommends `UniqueConstraint` and notes that `unique_together`
+may be deprecated in the future. Adding it:
 
-1. Still requires a table scan to validate uniqueness
-2. Doesn't support modern constraint features
-3. May be removed in future Django versions
+1. Builds a unique index, which scans the table to validate existing rows
+2. Does not support conditions, expressions or deferrable constraints
 
 ### Safe pattern
 
@@ -953,7 +959,10 @@ ______________________________________________________________________
 
 ### What it detects
 
-Using SQL reserved keywords as column names:
+Using SQL reserved keywords as column names. The rule checks the column the
+field creates: `db_column` when set, `<name>_id` for a `ForeignKey` or
+`OneToOneField` (so a relation named `user` is fine), and the field name
+otherwise. Many-to-many fields create no column and are not checked.
 
 ```python
 # INFO
@@ -1391,7 +1400,10 @@ ______________________________________________________________________
 ### What it detects
 
 Multiple leaf migrations (migrations with no children) in the same app,
-indicating a need for a merge migration:
+indicating a need for a merge migration. The check runs once per app when a
+whole app is analysed (`check_migrations`, `check_migrations myapp`); it does
+not run for `--diff`, `--since-commit` or `--new-only`, which look at single
+migrations:
 
 ```text
 App 'myapp' has multiple leaf migrations:
@@ -1594,7 +1606,7 @@ ______________________________________________________________________
 | Property      | Value                       |
 | ------------- | --------------------------- |
 | **Rule ID**   | SM033                       |
-| **Severity**  | WARNING                     |
+| **Severity**  | INFO (WARNING before 0.8)   |
 | **Category**  | schema-changes, performance |
 | **Databases** | All                         |
 
@@ -1604,7 +1616,7 @@ ______________________________________________________________________
 
 ### Why it's dangerous
 
-When adding a NOT NULL column with a Python default, Django rewrites every existing row to set the default value. On large tables this is slow and holds locks. On PostgreSQL 11+, using `db_default` with a constant value avoids the table rewrite entirely.
+PostgreSQL 11+ and MySQL 8.0.12+ add a column with a constant default as a metadata-only change. On older versions, and on SQLite (where Django rebuilds the table), adding a NOT NULL column with a default rewrites every existing row, which is slow and holds locks on large tables. A callable default (e.g. `timezone.now`) is covered by SM022.
 
 ### Safe pattern
 
@@ -1651,7 +1663,7 @@ ______________________________________________________________________
 | **Rule ID**   | SM035         |
 | **Severity**  | INFO          |
 | **Category**  | informational |
-| **Databases** | All           |
+| **Databases** | PostgreSQL    |
 
 ### What it detects
 

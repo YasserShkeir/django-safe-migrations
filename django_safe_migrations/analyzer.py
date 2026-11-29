@@ -571,8 +571,49 @@ class MigrationAnalyzer:
                 )
             )
 
+        issues.extend(self._check_leaf_migrations(app_label, loader))
+
         logger.debug("App %s analysis complete: %d issues", app_label, len(issues))
         return issues
+
+    def _check_leaf_migrations(self, app_label: str, loader: Any) -> list[Issue]:
+        """Run SM027: more than one leaf migration needs a merge migration.
+
+        A graph-level check, so it runs once per app on a whole-app analysis.
+        Settings (disabling, categories, severity overrides) apply as for any
+        rule.
+
+        Args:
+            app_label: The app label.
+            loader: The ``MigrationLoader`` the app was analysed with.
+
+        Returns:
+            The SM027 issue, if the app has several leaves.
+        """
+        from django_safe_migrations.rules.graph import MissingMergeMigrationRule
+
+        rule = next(
+            (r for r in self.rules if isinstance(r, MissingMergeMigrationRule)), None
+        )
+        if (
+            rule is None
+            or not self._is_rule_enabled(rule.rule_id, app_label)
+            or not rule.applies_to_db(self.db_vendor)
+            or not rule.applies_to_django()
+        ):
+            return []
+        try:
+            leaves = [name for _, name in loader.graph.leaf_nodes(app_label)]
+        except Exception:  # noqa: BLE001 -- never let the graph check abort a run
+            logger.debug("Could not read leaf nodes for %s", app_label, exc_info=True)
+            return []
+        issue = type(rule).check_graph(app_label, leaves)
+        if issue is None:
+            return []
+        issue.severity = get_rule_severity_for_app(
+            issue.rule_id, issue.severity, app_label
+        )
+        return [issue]
 
     def analyze_all(
         self,

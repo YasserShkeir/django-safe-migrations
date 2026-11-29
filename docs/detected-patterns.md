@@ -4,20 +4,20 @@ This page shows exactly what patterns django-safe-migrations detects, using real
 
 ## Quick Reference
 
-| Pattern                                                                  | Rule  | Severity | Risk               |
-| ------------------------------------------------------------------------ | ----- | -------- | ------------------ |
-| [NOT NULL without default](#not-null-without-default)                    | SM001 | ERROR    | Table lock         |
-| [Drop column](#drop-column)                                              | SM002 | WARNING  | Application errors |
-| [Drop table](#drop-table)                                                | SM003 | WARNING  | Application errors |
-| [Non-concurrent index](#non-concurrent-index-postgresql)                 | SM010 | ERROR    | Table lock         |
-| [RunSQL without reverse](#runsql-without-reverse)                        | SM007 | WARNING  | Irreversible       |
-| [Enum in transaction](#enum-value-in-transaction-postgresql)             | SM012 | ERROR    | Transaction fails  |
-| [Unique constraint](#unique-constraint)                                  | SM009 | ERROR    | Table lock         |
-| [RunPython without reverse](#runpython-without-reverse)                  | SM016 | INFO     | Irreversible       |
-| [32-bit primary key](#32-bit-primary-key)                                | SM028 | WARNING  | Scalability        |
-| [Non-concurrent index removal](#non-concurrent-index-removal-postgresql) | SM030 | ERROR    | Table lock         |
-| [NOT NULL with Python default](#not-null-field-with-python-default)      | SM033 | WARNING  | Table rewrite      |
-| [Missing lock_timeout](#missing-lock_timeout-in-runsql)                  | SM035 | INFO     | Blocking           |
+| Pattern                                                                  | Rule  | Severity | Risk                            |
+| ------------------------------------------------------------------------ | ----- | -------- | ------------------------------- |
+| [NOT NULL without default](#not-null-without-default)                    | SM001 | ERROR    | Table lock                      |
+| [Drop column](#drop-column)                                              | SM002 | WARNING  | Application errors              |
+| [Drop table](#drop-table)                                                | SM003 | WARNING  | Application errors              |
+| [Non-concurrent index](#non-concurrent-index-postgresql)                 | SM010 | ERROR    | Table lock                      |
+| [RunSQL without reverse](#runsql-without-reverse)                        | SM007 | WARNING  | Irreversible                    |
+| [Enum in transaction](#enum-value-in-transaction-postgresql)             | SM012 | WARNING  | New value unusable until commit |
+| [Unique constraint](#unique-constraint)                                  | SM009 | ERROR    | Table lock                      |
+| [RunPython without reverse](#runpython-without-reverse)                  | SM016 | INFO     | Irreversible                    |
+| [32-bit primary key](#32-bit-primary-key)                                | SM028 | WARNING  | Scalability                     |
+| [Non-concurrent index removal](#non-concurrent-index-removal-postgresql) | SM030 | ERROR    | Table lock                      |
+| [NOT NULL with Python default](#not-null-field-with-python-default)      | SM033 | INFO     | Table rewrite (older DBs)       |
+| [Missing lock_timeout](#missing-lock_timeout-in-runsql)                  | SM035 | INFO     | Blocking                        |
 
 ______________________________________________________________________
 
@@ -351,7 +351,7 @@ ______________________________________________________________________
 
 ## Enum Value in Transaction (PostgreSQL)
 
-**Rule:** SM012 | **Severity:** ERROR
+**Rule:** SM012 | **Severity:** WARNING
 
 ### The Unsafe Pattern
 
@@ -370,8 +370,8 @@ class Migration(migrations.Migration):
 ### Tool Output
 
 ```
-ERROR [SM012] testapp/migrations/0007_enum_in_transaction.py:29
-  ALTER TYPE ADD VALUE cannot run inside a transaction block in PostgreSQL
+WARNING [SM012] testapp/migrations/0007_enum_in_transaction.py:29
+  ALTER TYPE ... ADD VALUE runs inside the migration's transaction. PostgreSQL 12+ allows that, but the new value cannot be used until the transaction commits, ...
   Operation: RunSQL(ALTER TYPE...ADD VALUE...)
 
   Suggestion:
@@ -671,7 +671,7 @@ ______________________________________________________________________
 
 ## NOT NULL Field with Python Default
 
-**Rule:** SM033 | **Severity:** WARNING
+**Rule:** SM033 | **Severity:** INFO
 
 ### The Unsafe Pattern
 
@@ -691,8 +691,8 @@ class Migration(migrations.Migration):
 ### Tool Output
 
 ```
-WARNING [SM033] testapp/migrations/0024_field_with_default.py
-  Adding NOT NULL field with Python default rewrites all existing rows.
+INFO [SM033] testapp/migrations/0024_field_with_default.py
+  Adding NOT NULL field 'status' on 'user' with a default value. PostgreSQL 11+ and MySQL 8.0.12+ add a constant default without rewriting the table; ...
 ```
 
 ### Why It's Dangerous

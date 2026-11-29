@@ -14,12 +14,59 @@ if TYPE_CHECKING:
     from django.db.migrations.operations.base import Operation
 
 
+_DOLLAR_TAG = re.compile(r"\$([A-Za-z_][A-Za-z_0-9]*)?\$")
+
+
+def _split_on_semicolons(sql: str) -> list[str]:
+    """Split SQL text on statement-ending semicolons.
+
+    Semicolons inside single-quoted strings (with ``''`` escapes),
+    double-quoted identifiers, dollar-quoted bodies (``$$ ... $$``,
+    ``$tag$ ... $tag$``, as in PL/pgSQL functions), ``--`` line comments and
+    ``/* */`` block comments do not end a statement. Text, comments included,
+    is otherwise kept as written.
+    """
+    pieces: list[str] = []
+    start = 0
+    i = 0
+    n = len(sql)
+    while i < n:
+        char = sql[i]
+        if char == "'" or char == '"':
+            i += 1
+            while i < n:
+                if sql[i] == char:
+                    if i + 1 < n and sql[i + 1] == char:  # doubled quote escape
+                        i += 2
+                        continue
+                    break
+                i += 1
+        elif char == "$":
+            tag = _DOLLAR_TAG.match(sql, i)
+            if tag:
+                end = sql.find(tag.group(0), tag.end())
+                i = n if end == -1 else end + len(tag.group(0)) - 1
+        elif sql.startswith("--", i):
+            newline = sql.find("\n", i)
+            i = n if newline == -1 else newline
+        elif sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            i = n if end == -1 else end + 1
+        elif char == ";":
+            pieces.append(sql[start:i])
+            start = i + 1
+        i += 1
+    pieces.append(sql[start:])
+    return pieces
+
+
 def _split_sql_statements(sql: object) -> list[str]:
     """Return the individual SQL statements of a ``RunSQL.sql`` value, in order.
 
     ``RunSQL.sql`` may be a single string, a list/tuple of strings, or a list
-    of ``(sql, params)`` tuples. Multi-statement strings are split on ``;``.
-    Element/statement order is preserved so callers can reason about ordering.
+    of ``(sql, params)`` tuples. Multi-statement strings are split on ``;``
+    outside strings, dollar-quoted bodies and comments. Element/statement order
+    is preserved so callers can reason about ordering.
     """
     raw_chunks: list[str] = []
     if isinstance(sql, (list, tuple)):
@@ -33,7 +80,7 @@ def _split_sql_statements(sql: object) -> list[str]:
 
     statements: list[str] = []
     for chunk in raw_chunks:
-        for stmt in chunk.split(";"):
+        for stmt in _split_on_semicolons(chunk):
             stmt = stmt.strip()
             if stmt:
                 statements.append(stmt)
@@ -129,10 +176,11 @@ migrations.RunSQL(
 class EnumAddValueInTransactionRule(BaseRule):
     """Detect adding enum values inside a transaction.
 
-    In PostgreSQL, ALTER TYPE ... ADD VALUE cannot run inside a
-    transaction block. Django migrations run in transactions by default,
-    so this will fail with:
-    "ALTER TYPE ... ADD cannot run inside a transaction block"
+    Django migrations run in a transaction by default. PostgreSQL 12+
+    accepts ALTER TYPE ... ADD VALUE there, but the new value cannot be used
+    until the transaction commits ("unsafe use of new value"), so a later
+    operation in the same migration that uses it fails. PostgreSQL 11 and
+    older reject the statement inside a transaction outright.
 
     Safe pattern:
     Use atomic=False on the migration class, or use a separate
@@ -140,8 +188,8 @@ class EnumAddValueInTransactionRule(BaseRule):
     """
 
     rule_id = "SM012"
-    severity = Severity.ERROR
-    description = "Adding enum value in transaction will fail in PostgreSQL"
+    severity = Severity.WARNING
+    description = "Enum value added in a transaction cannot be used before commit"
     db_vendors = ["postgresql"]
 
     # Patterns that indicate adding enum value. The type name may be
@@ -190,8 +238,12 @@ class EnumAddValueInTransactionRule(BaseRule):
                         operation=operation,
                         migration=migration,
                         message=(
-                            "ALTER TYPE ADD VALUE cannot run inside a transaction. "
-                            "Set atomic=False on the Migration class."
+                            "ALTER TYPE ... ADD VALUE runs inside the migration's "
+                            "transaction. PostgreSQL 12+ allows that, but the new "
+                            "value cannot be used until the transaction commits, so "
+                            "a later operation in this migration that uses it fails "
+                            "(and PostgreSQL 11 and older reject the statement). Set "
+                            "atomic = False or use the value in a later migration."
                         ),
                     )
 
@@ -415,6 +467,42 @@ migrations.RunPython(
 """
 
 
+# A '{...}' literal that is a JSON path or array is data, not a format
+# placeholder: after a jsonb path operator (#>, #>>, #-), before a cast
+# ('{a,b}'::text[]), or as an argument of a json/jsonb function such as
+# jsonb_set(data, '{address}', ...).
+_PATH_LITERAL = re.compile(r"'\{[^']*\}'")
+_AFTER_PATH_OPERATOR = re.compile(r"(#>>|#>|#-)(\s*)'\{[^']*\}'")
+_BEFORE_CAST = re.compile(r"'\{[^']*\}'(?=\s*::)")
+_JSON_FUNCTION = re.compile(r"\bjsonb?_\w+\s*\(", re.IGNORECASE)
+
+
+def _strip_json_path_literals(sql: str) -> str:
+    """Blank out '{...}' literals that are JSON paths or array literals."""
+    sql = _AFTER_PATH_OPERATOR.sub(lambda m: f"{m.group(1)}{m.group(2)}''", sql)
+    sql = _BEFORE_CAST.sub("''", sql)
+    out: list[str] = []
+    pos = 0
+    for match in _JSON_FUNCTION.finditer(sql):
+        if match.start() < pos:
+            continue
+        depth, end, quoted = 1, match.end(), False
+        while end < len(sql) and depth:
+            char = sql[end]
+            if char == "'":
+                quoted = not quoted
+            elif not quoted and char == "(":
+                depth += 1
+            elif not quoted and char == ")":
+                depth -= 1
+            end += 1
+        out.append(sql[pos : match.end()])
+        out.append(_PATH_LITERAL.sub("''", sql[match.end() : end]))
+        pos = end
+    out.append(sql[pos:])
+    return "".join(out)
+
+
 class SQLInjectionPatternRule(BaseRule):
     """Detect potential SQL injection patterns in RunSQL.
 
@@ -469,14 +557,18 @@ class SQLInjectionPatternRule(BaseRule):
         if not isinstance(operation, migrations.RunSQL):
             return None
 
-        # Get the SQL string(s)
+        # Get the SQL string(s). A ``(sql, params)`` element is the
+        # parameterised form: its placeholders are what prevents injection.
         sql = getattr(operation, "sql", "")
-
-        # Handle case where sql is a list of statements
         if isinstance(sql, (list, tuple)):
-            sql_str = " ".join(str(s) for s in sql)
+            sql_str = " ".join(
+                str(element)
+                for element in sql
+                if not (isinstance(element, (list, tuple)) and len(element) == 2)
+            )
         else:
             sql_str = str(sql)
+        sql_str = _strip_json_path_literals(sql_str)
 
         # Check for dangerous patterns
         for pattern, description in self.DANGEROUS_PATTERNS:
@@ -587,8 +679,9 @@ class RunPythonNoBatchingRule(BaseRule):
         if source is None:
             return None
 
-        # Check for .all() without iterator or batching
-        has_all = ".all()" in source
+        # Check for .all() without iterator or batching. ``.all().update()``
+        # and ``.all().delete()`` run one statement and load no rows.
+        has_all = bool(_ALL_LOADING_ROWS.search(source))
         has_iterator = ".iterator(" in source
         has_batching = any(
             pattern in source.lower()
@@ -678,6 +771,8 @@ class RequireLockTimeoutRule(BaseRule):
     rule_id = "SM035"
     severity = Severity.INFO
     description = "RunSQL with DDL should set lock_timeout to avoid blocking"
+    # SET lock_timeout is PostgreSQL syntax; MySQL and SQLite reject it.
+    db_vendors = ["postgresql"]
 
     # DDL patterns that benefit from lock_timeout
     DDL_PATTERNS = [
@@ -1051,6 +1146,9 @@ class ConstraintMissingNotValidRule(BaseRule):
         return None
 
 
+_ALL_LOADING_ROWS = re.compile(r"\.all\(\)(?!\s*\.\s*(?:update|delete)\s*\()")
+
+
 def _get_runpython_source(func: object) -> Optional[str]:
     """Return the dedented source of a RunPython function, or None.
 
@@ -1064,6 +1162,44 @@ def _get_runpython_source(func: object) -> Optional[str]:
         return textwrap.dedent(inspect.getsource(func))  # type: ignore[arg-type]
     except (OSError, TypeError):
         return None
+
+
+def _module_model_imports(func: object) -> set[str]:
+    """Return names a function's module imports from ``<app>.models`` at top level.
+
+    ``django.db.models`` (fields, ``F``, ``Q``, ...) is not a model import and
+    is ignored. ``import app.models`` contributes ``app``.
+    """
+    import ast
+    import inspect
+
+    try:
+        module = inspect.getmodule(func)
+        source = inspect.getsource(module) if module else None
+    except (OSError, TypeError):
+        return set()
+    if not source:
+        return set()
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+
+    def is_models(name: str) -> bool:
+        if name == "django.db.models" or name.startswith("django.db.models."):
+            return False
+        return name.endswith(".models") or ".models." in name
+
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module and is_models(node.module):
+            names.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if is_models(alias.name):
+                    names.add(alias.asname or alias.name.split(".")[0])
+    names.discard("*")
+    return names
 
 
 class DirectModelImportInRunPythonRule(BaseRule):
@@ -1107,6 +1243,13 @@ class DirectModelImportInRunPythonRule(BaseRule):
                 )
                 or re.search(r"^\s*import\s+[\w.]+\.models\b", source, re.MULTILINE)
             )
+            if not has_model_import:
+                # The common form: imported at the top of the migration module
+                # and used inside the function.
+                has_model_import = any(
+                    re.search(rf"\b{re.escape(name)}\b", source)
+                    for name in _module_model_imports(func)
+                )
             # Functions that use apps.get_model are doing it right; only flag a
             # direct import when get_model is not used, to keep noise low.
             if has_model_import and "apps.get_model" not in source:

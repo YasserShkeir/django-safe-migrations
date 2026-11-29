@@ -32,7 +32,39 @@ def _with_db_default(field):
     return field
 
 
+def _add_generated_field(db_persist):
+    """Build the operation lazily: GeneratedField exists on Django 5.0+."""
+
+    def build():
+        from django.db.models import GeneratedField
+
+        field = GeneratedField(
+            expression=models.F("price") * 2,
+            output_field=models.IntegerField(),
+            db_persist=db_persist,
+        )
+        return migrations.AddField(model_name="item", name="double", field=field)
+
+    return build
+
+
+NEEDS_DJANGO_50 = pytest.mark.skipif(
+    django.VERSION < (5, 0), reason="GeneratedField requires Django 5.0+"
+)
+
 SM001_CASES = [
+    # Regressions: these need no default (audit finding 7).
+    silent(
+        "allows_manytomany_field",
+        migrations.AddField(
+            model_name="user", name="friends", field=models.ManyToManyField("self")
+        ),
+    ),
+    silent(
+        "allows_generated_field",
+        _add_generated_field(db_persist=True),
+        marks=NEEDS_DJANGO_50,
+    ),
     fires(
         "detects_not_null_without_default",
         migrations.AddField(
@@ -602,26 +634,6 @@ def test_sm040(operation, expected, contains, ctx):
     """SM040 (VolatileDefaultWithUniqueRule)."""
     assert_case(VolatileDefaultWithUniqueRule, operation, expected, contains, ctx)
 
-
-def _add_generated_field(db_persist):
-    """Build the operation lazily: GeneratedField exists on Django 5.0+."""
-
-    def build():
-        from django.db.models import GeneratedField
-
-        field = GeneratedField(
-            expression=models.F("price") * 2,
-            output_field=models.IntegerField(),
-            db_persist=db_persist,
-        )
-        return migrations.AddField(model_name="item", name="double", field=field)
-
-    return build
-
-
-NEEDS_DJANGO_50 = pytest.mark.skipif(
-    django.VERSION < (5, 0), reason="GeneratedField requires Django 5.0+"
-)
 
 SM041_CASES = [
     fires(
