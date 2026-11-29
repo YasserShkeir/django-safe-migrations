@@ -19,10 +19,10 @@ lost state** are reported. Reverses that need historical state (``RemoveField``
 re-adding a column, ``DeleteModel`` recreating a table, ``AlterField``
 restoring the old field) are intentionally out of scope to avoid guessing.
 
-Inline suppression applies here too: ``safe-migrations: ignore all`` /
-``ignore-migration all`` covers the ``RV0xx`` family, matching the documented
-contract that ``all`` means *all rules*. Suppressing an individual reverse rule
-by ID is not supported -- the directive grammar only accepts ``SM`` IDs.
+Inline suppression applies here too: a directive can name an ``RV0xx`` ID
+(``safe-migrations: ignore RV001``), and ``ignore all`` / ``ignore-migration
+all`` covers the whole family, matching the documented contract that ``all``
+means *all rules*.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from django_safe_migrations.rules.base import Issue, Severity
 from django_safe_migrations.suppression import (
     Suppression,
     SuppressionRecord,
+    SuppressionScope,
     find_suppression,
 )
 
@@ -41,6 +42,9 @@ if TYPE_CHECKING:
     from django.db.migrations import Migration
 
 logger = logging.getLogger("django_safe_migrations")
+
+#: The reverse-safety rule IDs ``--check-reverse`` can report.
+REVERSE_RULE_IDS = frozenset({"RV001", "RV002", "RV003", "RV004"})
 
 
 def _check_operation_reverse(operation: object) -> Optional[Issue]:
@@ -176,11 +180,15 @@ def analyze_reverse_safety(
             # Only resolve line numbers when there is something to match.
             from django_safe_migrations.utils import get_operation_line_number
 
+            operation_line = get_operation_line_number(migration, idx)
+            # Strict reading only: 0.7 never suppressed rollback warnings, so
+            # there is no earlier behaviour to keep.
             suppression = find_suppression(
                 issue.rule_id,
                 suppressions,
                 file_path=file_path,
-                operation_line=get_operation_line_number(migration, idx),
+                operation_line=operation_line,
+                lenient=False,
             )
             if suppression is not None:
                 logger.debug(
@@ -192,17 +200,24 @@ def analyze_reverse_safety(
                     suppression.line_number,
                 )
                 if suppression_records is not None:
-                    suppression_records.append(
-                        SuppressionRecord(
-                            rule_id=issue.rule_id,
-                            scope=suppression.scope,
-                            line_number=suppression.line_number,
-                            reason=suppression.reason,
-                            file_path=file_path,
-                            app_label=app_label,
-                            migration_name=migration_name,
-                        )
+                    # Same labelling and de-duplication as the forward pass,
+                    # so an ``all`` directive is reported once, as ``all``.
+                    record = SuppressionRecord(
+                        rule_id=suppression.report_rule_id(issue.rule_id),
+                        scope=suppression.scope,
+                        line_number=suppression.line_number,
+                        reason=suppression.reason,
+                        file_path=file_path,
+                        app_label=app_label,
+                        migration_name=migration_name,
+                        operation_line=(
+                            operation_line
+                            if suppression.scope is SuppressionScope.OPERATION
+                            else None
+                        ),
                     )
+                    if record._key() not in {r._key() for r in suppression_records}:
+                        suppression_records.append(record)
                 continue
 
         issue.app_label = app_label
