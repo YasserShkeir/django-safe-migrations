@@ -679,8 +679,9 @@ class RunPythonNoBatchingRule(BaseRule):
         if source is None:
             return None
 
-        # Check for .all() without iterator or batching
-        has_all = ".all()" in source
+        # Check for .all() without iterator or batching. ``.all().update()``
+        # and ``.all().delete()`` run one statement and load no rows.
+        has_all = bool(_ALL_LOADING_ROWS.search(source))
         has_iterator = ".iterator(" in source
         has_batching = any(
             pattern in source.lower()
@@ -1141,6 +1142,9 @@ class ConstraintMissingNotValidRule(BaseRule):
                     ),
                 )
         return None
+
+
+_ALL_LOADING_ROWS = re.compile(r"\.all\(\)(?!\s*\.\s*(?:update|delete)\s*\()")
 
 
 def _get_runpython_source(func: object) -> Optional[str]:

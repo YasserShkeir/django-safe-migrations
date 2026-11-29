@@ -23,6 +23,17 @@ from django_safe_migrations.rules.run_sql import (
 from tests.conftest import MockMigration
 from tests.unit.rules.cases import assert_case, fires, silent
 
+
+def _bulk_update_all(apps, schema_editor):
+    User = apps.get_model("testapp", "User")
+    User.objects.all().update(is_active=True)
+
+
+def _bulk_delete_all(apps, schema_editor):
+    Log = apps.get_model("testapp", "Log")
+    Log.objects.all().delete()
+
+
 _LOCK_TIMEOUT = migrations.RunSQL(
     sql="SET lock_timeout = '5s'", reverse_sql=migrations.RunSQL.noop
 )
@@ -339,6 +350,15 @@ def test_sm024(operation, expected, contains, ctx):
 
 
 SM026_CASES = [
+    # Regressions: bulk update/delete through .all() load no rows.
+    silent(
+        "allows_all_update",
+        migrations.RunPython(_bulk_update_all, migrations.RunPython.noop),
+    ),
+    silent(
+        "allows_all_delete",
+        migrations.RunPython(_bulk_delete_all, migrations.RunPython.noop),
+    ),
     fires(
         "detects_all_without_iterator",
         migrations.RunPython(migrate_data),
