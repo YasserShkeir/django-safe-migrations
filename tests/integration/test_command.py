@@ -508,7 +508,10 @@ def test_verbose_reports_progress_on_stderr(capsys):
 
 def test_watch_hands_off_to_the_watcher():
     """--watch starts the watcher instead of running one analysis."""
+    out = StringIO()
     with patch("django_safe_migrations.watch.watch_migrations") as watch:
-        call_command("check_migrations", watch=True, stdout=StringIO())
+        call_command("check_migrations", watch=True, stdout=out)
 
-    watch.assert_called_once_with()
+    watch.assert_called_once()
+    assert set(watch.call_args.kwargs) == {"callback"}
+    assert out.getvalue() == ""  # no analysis until the watcher calls back

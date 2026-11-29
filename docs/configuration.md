@@ -731,10 +731,14 @@ python manage.py check_migrations --verbose
 
 ### `--watch`
 
-Watch migration files for changes and re-run analysis automatically:
+Watch migration files for changes and re-run analysis automatically. Each run
+uses the other options given (app labels, `--format`, `--output`,
+`--check-reverse`, `--exclude-apps`, ...); a run that finds errors does not
+stop watching:
 
 ```bash
 python manage.py check_migrations --watch
+python manage.py check_migrations myapp --watch --check-reverse
 ```
 
 Requires the `watchdog` package: `pip install django-safe-migrations[watch]`

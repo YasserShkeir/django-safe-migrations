@@ -101,6 +101,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--watch` applies the other options.** Each run ignored every other
+  option and printed a console report of all apps. It now runs the command
+  with the options given (app labels, `--format`, `--output`,
+  `--check-reverse`, `--exclude-apps`, ...). A run that finds errors, or
+  fails, is reported and watching continues.
 - **`DISABLED_RULES` turns off `RV0xx` rules.** `--check-reverse` findings
   ignored `DISABLED_RULES`, so with `--fail-on-warning` every `AddField`
   failed the build with no off-switch. Global and per-app `DISABLED_RULES`

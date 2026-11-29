@@ -258,6 +258,18 @@ class Command(BaseCommand):
             f"Migration '{migration_name}' not found for app '{app_label}'."
         )
 
+    def _watch_run(self, args: tuple[Any, ...], options: dict[str, Any]) -> None:
+        """Run one analysis in ``--watch`` mode with every other option applied.
+
+        A run that exits non-zero, or fails, is reported and watching goes on.
+        """
+        try:
+            self.handle(*args, **{**options, "watch": False})
+        except SystemExit:
+            pass
+        except Exception as exc:  # noqa: BLE001 - keep watching after an error
+            self.stderr.write(f"Error during analysis: {exc}")
+
     def handle(self, *args: Any, **options: Any) -> None:
         """Execute the command.
 
@@ -279,7 +291,7 @@ class Command(BaseCommand):
         if options.get("watch"):
             from django_safe_migrations.watch import watch_migrations
 
-            watch_migrations()
+            watch_migrations(callback=lambda: self._watch_run(args, options))
             return
 
         app_labels = options["app_labels"]
