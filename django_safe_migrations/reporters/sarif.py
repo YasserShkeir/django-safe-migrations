@@ -10,6 +10,7 @@ https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html
 from __future__ import annotations
 
 import json
+import os  # noqa: F401 -- kept importable from this module
 import re
 import sys
 from typing import TYPE_CHECKING, Any, TextIO
