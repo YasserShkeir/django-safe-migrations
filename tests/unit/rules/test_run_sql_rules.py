@@ -22,6 +22,7 @@ from django_safe_migrations.rules.run_sql import (
 )
 from tests.conftest import MockMigration
 from tests.unit.rules.cases import assert_case, fires, silent
+from tests.unit.rules.fixtures import module_level_model_import as module_level
 
 
 def _bulk_update_all(apps, schema_editor):
@@ -719,6 +720,19 @@ def test_sm047(operation, expected, contains, ctx):
 
 
 SM037_CASES = [
+    # Regressions: the model imported at the top of the migration module.
+    fires(
+        "flags_module_level_model_import",
+        migrations.RunPython(module_level.uses_imported_model),
+    ),
+    silent(
+        "allows_module_level_django_db_models_import",
+        migrations.RunPython(module_level.uses_only_query_expressions),
+    ),
+    silent(
+        "allows_unused_module_level_import",
+        migrations.RunPython(module_level.does_not_use_it),
+    ),
     fires(
         "flags_direct_model_import",
         migrations.RunPython(forward, migrations.RunPython.noop),

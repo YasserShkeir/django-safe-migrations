@@ -1164,6 +1164,44 @@ def _get_runpython_source(func: object) -> Optional[str]:
         return None
 
 
+def _module_model_imports(func: object) -> set[str]:
+    """Return names a function's module imports from ``<app>.models`` at top level.
+
+    ``django.db.models`` (fields, ``F``, ``Q``, ...) is not a model import and
+    is ignored. ``import app.models`` contributes ``app``.
+    """
+    import ast
+    import inspect
+
+    try:
+        module = inspect.getmodule(func)
+        source = inspect.getsource(module) if module else None
+    except (OSError, TypeError):
+        return set()
+    if not source:
+        return set()
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+
+    def is_models(name: str) -> bool:
+        if name == "django.db.models" or name.startswith("django.db.models."):
+            return False
+        return name.endswith(".models") or ".models." in name
+
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module and is_models(node.module):
+            names.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if is_models(alias.name):
+                    names.add(alias.asname or alias.name.split(".")[0])
+    names.discard("*")
+    return names
+
+
 class DirectModelImportInRunPythonRule(BaseRule):
     """Detect a RunPython function that imports a model directly.
 
@@ -1205,6 +1243,13 @@ class DirectModelImportInRunPythonRule(BaseRule):
                 )
                 or re.search(r"^\s*import\s+[\w.]+\.models\b", source, re.MULTILINE)
             )
+            if not has_model_import:
+                # The common form: imported at the top of the migration module
+                # and used inside the function.
+                has_model_import = any(
+                    re.search(rf"\b{re.escape(name)}\b", source)
+                    for name in _module_model_imports(func)
+                )
             # Functions that use apps.get_model are doing it right; only flag a
             # direct import when get_model is not used, to keep noise low.
             if has_model_import and "apps.get_model" not in source:
