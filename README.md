@@ -43,7 +43,7 @@ Django Safe Migrations analyzes your Django migrations and warns you about opera
 | SM012   | `enum_add_value_transaction`       | WARNING  | Adding enum value inside transaction (PostgreSQL)                    |
 | SM013   | `alter_varchar_length`             | WARNING  | Decreasing VARCHAR length rewrites table (PostgreSQL)                |
 | SM014   | `rename_model`                     | WARNING  | Model rename may break FKs and external references                   |
-| SM015   | `alter_unique_together`            | WARNING  | Deprecated in favor of UniqueConstraint                              |
+| SM015   | `alter_unique_together`            | WARNING  | Builds a unique index; prefer UniqueConstraint                       |
 | SM016   | `run_python_no_reverse`            | INFO     | RunPython without reverse_code is not reversible                     |
 | SM017   | `add_check_constraint`             | WARNING  | Check constraint validates all existing rows (PostgreSQL)            |
 | SM018   | `concurrent_in_atomic_migration`   | ERROR    | Concurrent index operations require atomic=False                     |

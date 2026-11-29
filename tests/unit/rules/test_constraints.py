@@ -106,7 +106,7 @@ SM015_CASES = [
             unique_together={("email", "tenant_id")},
         ),
         "UniqueConstraint",
-        icontains=("deprecated",),
+        icontains=("uniqueconstraint",),
     ),
     silent(
         "ignores_removing_unique_together",

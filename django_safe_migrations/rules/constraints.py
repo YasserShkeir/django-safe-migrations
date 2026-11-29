@@ -126,17 +126,17 @@ Note: PostgreSQL will use the existing index instead of creating a new one.
 
 
 class AlterUniqueTogetherRule(BaseRule):
-    """Detect usage of deprecated AlterUniqueTogether.
+    """Detect AlterUniqueTogether that adds a uniqueness requirement.
 
-    AlterUniqueTogether is deprecated since Django 4.0.
-    Use AddConstraint with UniqueConstraint instead.
-
-    This operation also requires a table scan to validate uniqueness.
+    Adding unique_together builds a unique index, which scans the table to
+    validate existing rows. Django's documentation recommends
+    UniqueConstraint over unique_together, which "may be deprecated in the
+    future" (it is not deprecated today; index_together was).
     """
 
     rule_id = "SM015"
     severity = Severity.WARNING
-    description = "AlterUniqueTogether is deprecated, use UniqueConstraint"
+    description = "AlterUniqueTogether builds a unique index; prefer UniqueConstraint"
 
     def check(
         self,
@@ -168,8 +168,9 @@ class AlterUniqueTogetherRule(BaseRule):
             operation=operation,
             migration=migration,
             message=(
-                f"AlterUniqueTogether on '{model_name}' is deprecated. "
-                f"Use AddConstraint with UniqueConstraint instead."
+                f"AlterUniqueTogether on '{model_name}' builds a unique index, "
+                "which scans the table to validate existing rows. Django "
+                "recommends UniqueConstraint (AddConstraint) instead."
             ),
         )
 
