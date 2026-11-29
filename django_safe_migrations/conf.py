@@ -191,6 +191,8 @@ DEFAULTS: dict[str, Any] = {
     "DATABASE_VENDOR": None,  # Override auto-detected DB vendor
     "WARNINGS_AS_ERRORS": [],  # Rule IDs whose warnings fail the build
     "BLOCK_UNSAFE": False,  # Block migrate via system check on ERROR issues
+    "BASELINE": None,  # Baseline file the BLOCK_UNSAFE check ignores issues from
+    "LINT_ON_MAKEMIGRATIONS": True,  # Lint new migrations after makemigrations
 }
 
 
@@ -256,6 +258,17 @@ def get_warnings_as_errors() -> list[str]:
 def get_block_unsafe() -> bool:
     """Get whether a system check should block migrate on ERROR-level issues."""
     return bool(get_config().get("BLOCK_UNSAFE", False))
+
+
+def get_baseline_path() -> Optional[str]:
+    """Get the ``BASELINE`` file path the BLOCK_UNSAFE check honours, or None."""
+    value = get_config().get("BASELINE")
+    return str(value) if value else None
+
+
+def get_lint_on_makemigrations() -> bool:
+    """Get whether ``makemigrations`` lints the migrations it creates."""
+    return bool(get_config().get("LINT_ON_MAKEMIGRATIONS", True))
 
 
 def get_disabled_rules() -> list[str]:

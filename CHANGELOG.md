@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`BASELINE` setting.** Path to a baseline file whose issues do not block
+  `migrate` under `BLOCK_UNSAFE` (needed on a fresh database, where every
+  migration is unapplied). `check_migrations` still takes `--baseline`.
 - **Django 5.2, Django 6.1 and Python 3.15** are now tested in CI and listed
   as supported. Django 5.2, the current LTS, was missing from both.
 - **Migration-level suppression (`safe-migrations: ignore-migration ...`).**
@@ -98,6 +101,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`BLOCK_UNSAFE` blocks only `migrate`, and only for migrations not yet
+  applied.** The system check analysed every migration, applied or not, and
+  ran for every command with system checks: `check_migrations` itself,
+  `makemigrations`, `runserver`, `createsuperuser`, `dumpdata`, ... One ERROR
+  in a migration that ran long ago blocked the project. It is now a
+  `database`-tagged check that runs only when a command names a database
+  (`migrate`, `check --database`), and it analyses the migrations missing from
+  that database's `django_migrations` table. The setting keeps its name and
+  meaning: `migrate` still refuses to apply an unsafe migration.
 - **SM027 (missing merge migration) now runs.** It was documented as an
   ERROR but its graph check was never called. A whole-app analysis now
   reports an app with more than one leaf migration. Such an app cannot run
