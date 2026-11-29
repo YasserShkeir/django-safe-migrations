@@ -92,6 +92,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The standalone `check-migrations` CLI (and the pre-commit hook) now runs
+  the `check_migrations` management command**, so it behaves exactly like
+  `manage.py check_migrations`:
+  - it honours `SAFE_MIGRATIONS["EXCLUDED_APPS"]`, which it used to ignore
+    (an excluded app's issues were reported);
+  - `--diff` / `--since-commit` analyse and report only the changed
+    migrations, instead of analysing each changed migration's whole app and
+    printing suppressions from unchanged migrations; a changed file that does
+    not resolve to a migration is skipped with a warning;
+  - `--output` / `-o` is available, as documented;
+  - `--include-django-apps` follows the command: Django's own apps stay
+    excluded while they are in `EXCLUDED_APPS` (they are in its default);
+  - the help shows `check-migrations` as the program name, and stdout ends
+    with the same blank line as the command's.
+
+  `-v` / `-i` remain aliases for `--verbose` / `--interactive`.
 - `ignore SM0010` (an ID followed by another digit) no longer suppresses
   SM001; it is reported as malformed and suppresses nothing.
 - With `--check-reverse`, an `all` directive was reported both as `all` and

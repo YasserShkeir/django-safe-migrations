@@ -61,10 +61,11 @@ the shipped pre-commit hook:
 DJANGO_SETTINGS_MODULE=myproject.settings check-migrations myapp --format=json
 ```
 
-- Parses command-line arguments
+- Parses command-line arguments (the same options as the management command,
+  plus `-v` / `-i` for `--verbose` / `--interactive`)
 - Configures Django from `DJANGO_SETTINGS_MODULE`
-- Invokes MigrationAnalyzer
-- Formats and outputs results
+- Runs the `check_migrations` management command with those options, so the
+  two entry points analyse, report and exit identically
 
 #### Management Command (`management/commands/check_migrations.py`)
 

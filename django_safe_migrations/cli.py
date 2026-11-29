@@ -1,7 +1,9 @@
 """Command-line interface for django-safe-migrations.
 
-This module provides a standalone CLI that can be used with pre-commit
-without requiring Django's manage.py.
+This module provides a standalone CLI (``check-migrations``, also the entry of
+the shipped pre-commit hook) that runs without ``manage.py``. After setting up
+Django it runs the ``check_migrations`` management command with the same
+options, so both entry points analyse, report and exit identically.
 """
 
 from __future__ import annotations
@@ -125,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(
         description="Check Django migrations for unsafe operations",
-        prog="django-safe-migrations",
+        prog="check-migrations",
         epilog="""
 Examples:
   %(prog)s                      Check all migrations
@@ -152,6 +154,13 @@ Documentation: https://django-safe-migrations.readthedocs.io/
         choices=["console", "json", "github", "github-pr", "gitlab", "sarif"],
         default="console",
         help="Output format (default: console)",
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default=None,
+        help="Output file path (defaults to stdout)",
     )
     parser.add_argument(
         "--list-rules",
@@ -296,197 +305,33 @@ Documentation: https://django-safe-migrations.readthedocs.io/
             )
         return 1
 
-    # Import after Django setup
-    from django_safe_migrations.analyzer import MigrationAnalyzer
-    from django_safe_migrations.conf import (
-        get_database_vendor,
-        get_fail_on_warning,
-        get_warnings_as_errors,
-        log_config_warnings,
-    )
-    from django_safe_migrations.reporters import get_reporter
-    from django_safe_migrations.rules.base import Issue, Severity
+    return _run_command(args)
 
-    # Validate configuration and log any warnings
-    log_config_warnings()
 
-    # Handle --watch mode
-    if args.watch:
-        from django_safe_migrations.watch import watch_migrations
+def _run_command(args: Namespace) -> int:
+    """Run ``check_migrations`` with the parsed CLI options.
 
-        watch_migrations()
-        return 0
+    Args:
+        args: The parsed command-line arguments.
 
-    # Build exclude list
-    exclude_apps = list(args.exclude_apps)
-    if not args.include_django_apps:
-        django_apps = [
-            "admin",
-            "auth",
-            "contenttypes",
-            "sessions",
-            "messages",
-            "staticfiles",
-        ]
-        exclude_apps = list(set(exclude_apps + django_apps))
+    Returns:
+        The command's exit code: 0, 1 for failing issues, 2 for usage errors.
+    """
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
 
-    # Handle --classify-phase: report deployment phases and exit (no analysis).
-    if args.classify_phase:
-        from django_safe_migrations.classify import classify_all, render_report
-
-        results = classify_all(
-            app_labels=list(args.app_labels) or None, exclude_apps=exclude_apps
-        )
-        render_report(results, args.format, sys.stdout)
-        return 0
-
-    # Create analyzer
-    db_vendor_override = args.database_vendor or get_database_vendor()
-    analyzer = MigrationAnalyzer(
-        db_vendor=db_vendor_override,
-        verbose=args.verbose,
-        check_reverse=args.check_reverse,
-    )
-
-    # Optional result cache (--cache / --cache-file). Opt-in; namespaced by a
-    # fingerprint so upgrades / config changes never serve stale results.
-    cache = None
-    if args.cache or args.cache_file:
-        from django_safe_migrations.cache import AnalysisCache, compute_fingerprint
-
-        cache_path = args.cache_file or _DEFAULT_CACHE_FILE
-        fingerprint = compute_fingerprint(
-            analyzer.db_vendor,
-            [r.rule_id for r in analyzer.rules],
-            check_reverse=analyzer.check_reverse,
-        )
-        cache = AnalysisCache(cache_path, fingerprint)
-        analyzer.cache = cache
-
-    warnings_as_errors = set(get_warnings_as_errors())
-    if args.warnings_as_errors:
-        warnings_as_errors.update(
-            rid.strip() for rid in args.warnings_as_errors.split(",") if rid.strip()
-        )
-
-    # Collect issues
-    issues: list[Issue] = []
-
-    if args.diff is not None and args.since_commit is not None:
-        print("Use only one of --diff and --since-commit.", file=sys.stderr)
-        return 2
-
-    if args.diff is not None or args.since_commit is not None:
-        # Diff mode — only check changed migrations
-        from django_safe_migrations.diff import (
-            DiffError,
-            get_changed_apps_and_migrations,
-            get_committed_apps_and_migrations,
-        )
-
-        try:
-            if args.since_commit is not None:
-                changed = get_committed_apps_and_migrations(args.since_commit)
-                mode_desc = f"committed since {args.since_commit}"
-            else:
-                changed = get_changed_apps_and_migrations(args.diff)
-                mode_desc = f"changed vs {args.diff}"
-        except DiffError as e:
-            print(str(e), file=sys.stderr)
-            return 2
-        if args.verbose:
-            print(
-                f"Diff mode ({mode_desc}): checking {len(changed)} migration(s)",
-                file=sys.stderr,
-            )
-        for app_label, migration_name in changed:
-            if app_label not in exclude_apps:
-                app_issues = analyzer.analyze_app(app_label)
-                # Filter to only the changed migration
-                issues.extend(
-                    i for i in app_issues if i.migration_name == migration_name
-                )
-    elif args.new_only:
-        if args.app_labels:
-            for app_label in args.app_labels:
-                issues.extend(
-                    analyzer.analyze_new_migrations(
-                        app_label, exclude_apps=exclude_apps
-                    )
-                )
-        else:
-            issues.extend(analyzer.analyze_new_migrations(exclude_apps=exclude_apps))
-    elif args.app_labels:
-        for app_label in args.app_labels:
-            if app_label not in exclude_apps:
-                issues.extend(analyzer.analyze_app(app_label))
-    else:
-        issues.extend(analyzer.analyze_all(exclude_apps=exclude_apps))
-
-    # Persist the cache (best-effort) once analysis is complete.
-    if cache is not None:
-        cache.save()
-        if args.verbose:
-            print(
-                f"Cache: {cache.hits} hit(s), {cache.misses} miss(es)",
-                file=sys.stderr,
-            )
-
-    # Report every finding an inline suppression comment silenced. A safety
-    # tool must never let "checked" and "silently skipped" look the same, so
-    # this is emitted on stderr regardless of --format (it would otherwise
-    # corrupt machine-readable stdout).
-    from django_safe_migrations.suppression import format_suppression_report
-
-    suppression_report = format_suppression_report(analyzer.suppression_records)
-    if suppression_report:
-        print(suppression_report, file=sys.stderr)
-
-    # Apply baseline filtering
-    if args.baseline:
-        from django_safe_migrations.baseline import (
-            filter_baselined_issues,
-            load_baseline,
-        )
-
-        baseline = load_baseline(args.baseline)
-        issues = filter_baselined_issues(issues, baseline)
-
-    # Handle --generate-baseline
-    if args.generate_baseline:
-        from django_safe_migrations.baseline import generate_baseline
-
-        count = generate_baseline(issues, args.generate_baseline)
-        print(f"Generated baseline with {count} issue(s) at {args.generate_baseline}")
-        return 0
-
-    # Interactive mode
-    if args.interactive:
-        from django_safe_migrations.interactive import review_issues_interactively
-
-        issues = review_issues_interactively(issues)
-
-    # Get reporter
-    reporter_kwargs: dict[str, object] = {"stream": sys.stdout}
-    if args.format == "console":
-        reporter_kwargs["show_suggestions"] = not args.no_suggestions
-
-    reporter = get_reporter(args.format, **reporter_kwargs)
-
-    # Generate report
-    reporter.report(issues)
-
-    # Determine exit code (CLI flag OR settings-level FAIL_ON_WARNING)
-    fail_on_warning = args.fail_on_warning or get_fail_on_warning()
-    errors = [i for i in issues if i.severity == Severity.ERROR]
-    warnings = [i for i in issues if i.severity == Severity.WARNING]
-    promoted = [i for i in warnings if i.rule_id in warnings_as_errors]
-
-    if errors or promoted:
+    options = vars(args).copy()
+    app_labels = options.pop("app_labels")
+    options.pop("list_rules")
+    try:
+        call_command("check_migrations", *app_labels, **options)
+    except SystemExit as exc:
+        if exc.code is None:
+            return 0
+        return exc.code if isinstance(exc.code, int) else 1
+    except CommandError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
-    elif warnings and fail_on_warning:
-        return 1
-
     return 0
 
 
