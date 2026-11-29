@@ -1599,7 +1599,7 @@ ______________________________________________________________________
 | Property      | Value                       |
 | ------------- | --------------------------- |
 | **Rule ID**   | SM033                       |
-| **Severity**  | WARNING                     |
+| **Severity**  | INFO (WARNING before 0.8)   |
 | **Category**  | schema-changes, performance |
 | **Databases** | All                         |
 
@@ -1609,7 +1609,7 @@ ______________________________________________________________________
 
 ### Why it's dangerous
 
-When adding a NOT NULL column with a Python default, Django rewrites every existing row to set the default value. On large tables this is slow and holds locks. On PostgreSQL 11+, using `db_default` with a constant value avoids the table rewrite entirely.
+PostgreSQL 11+ and MySQL 8.0.12+ add a column with a constant default as a metadata-only change. On older versions, and on SQLite (where Django rebuilds the table), adding a NOT NULL column with a default rewrites every existing row, which is slow and holds locks on large tables. A callable default (e.g. `timezone.now`) is covered by SM022.
 
 ### Safe pattern
 

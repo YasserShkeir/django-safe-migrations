@@ -16,7 +16,7 @@ This page shows exactly what patterns django-safe-migrations detects, using real
 | [RunPython without reverse](#runpython-without-reverse)                  | SM016 | INFO     | Irreversible                    |
 | [32-bit primary key](#32-bit-primary-key)                                | SM028 | WARNING  | Scalability                     |
 | [Non-concurrent index removal](#non-concurrent-index-removal-postgresql) | SM030 | ERROR    | Table lock                      |
-| [NOT NULL with Python default](#not-null-field-with-python-default)      | SM033 | WARNING  | Table rewrite                   |
+| [NOT NULL with Python default](#not-null-field-with-python-default)      | SM033 | INFO     | Table rewrite (older DBs)       |
 | [Missing lock_timeout](#missing-lock_timeout-in-runsql)                  | SM035 | INFO     | Blocking                        |
 
 ______________________________________________________________________
@@ -671,7 +671,7 @@ ______________________________________________________________________
 
 ## NOT NULL Field with Python Default
 
-**Rule:** SM033 | **Severity:** WARNING
+**Rule:** SM033 | **Severity:** INFO
 
 ### The Unsafe Pattern
 
@@ -691,8 +691,8 @@ class Migration(migrations.Migration):
 ### Tool Output
 
 ```
-WARNING [SM033] testapp/migrations/0024_field_with_default.py
-  Adding NOT NULL field with Python default rewrites all existing rows.
+INFO [SM033] testapp/migrations/0024_field_with_default.py
+  Adding NOT NULL field 'status' on 'user' with a default value. PostgreSQL 11+ and MySQL 8.0.12+ add a constant default without rewriting the table; ...
 ```
 
 ### Why It's Dangerous

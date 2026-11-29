@@ -61,7 +61,7 @@ Django Safe Migrations analyzes your Django migrations and warns you about opera
 | SM030   | `require_concurrent_index_delete`  | ERROR    | Index removal without CONCURRENTLY locks table (PostgreSQL)          |
 | SM031   | `prefer_text_over_varchar`         | INFO     | Consider TextField over CharField on PostgreSQL                      |
 | SM032   | `prefer_timestamptz`               | INFO     | DateTimeField without USE_TZ stores naive datetimes                  |
-| SM033   | `adding_field_with_default`        | WARNING  | NOT NULL field with Python default rewrites all rows                 |
+| SM033   | `adding_field_with_default`        | INFO     | NOT NULL field with a default rewrites rows on older databases       |
 | SM034   | `prefer_identity`                  | INFO     | Consider IDENTITY columns on PostgreSQL (Django < 4.0)               |
 | SM035   | `require_lock_timeout`             | INFO     | DDL in RunSQL should set lock_timeout                                |
 | SM036   | `prefer_if_exists`                 | INFO     | Use IF [NOT] EXISTS in CREATE/DROP TABLE                             |
