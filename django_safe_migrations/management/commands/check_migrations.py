@@ -232,7 +232,10 @@ class Command(BaseCommand):
 
     @staticmethod
     def _load_migration(
-        analyzer: MigrationAnalyzer, app_label: str, migration_name: str
+        analyzer: MigrationAnalyzer,
+        app_label: str,
+        migration_name: str,
+        loader: Any = None,
     ) -> Any:
         """Load a specific migration by app label and name.
 
@@ -240,6 +243,7 @@ class Command(BaseCommand):
             analyzer: The migration analyzer instance (unused but kept for API).
             app_label: The app label (e.g., 'myapp').
             migration_name: The migration name (e.g., '0001_initial').
+            loader: A ``MigrationLoader`` to look in; one is built if omitted.
 
         Returns:
             The Django migration object.
@@ -250,7 +254,8 @@ class Command(BaseCommand):
         from django.core.management.base import CommandError
         from django.db.migrations.loader import MigrationLoader
 
-        loader = MigrationLoader(None, ignore_no_migrations=True)
+        if loader is None:
+            loader = MigrationLoader(None, ignore_no_migrations=True)
         key = (app_label, migration_name)
         if key in loader.disk_migrations:
             return loader.disk_migrations[key]
@@ -407,6 +412,12 @@ class Command(BaseCommand):
                 self.stderr.write(
                     f"Diff mode ({mode_desc}): checking " f"{len(changed)} migration(s)"
                 )
+            # One loader for every changed migration: reading the migration
+            # files once, and a dependency-aware cache key (an ancestor's edit
+            # invalidates the entry).
+            from django.db.migrations.loader import MigrationLoader
+
+            loader = MigrationLoader(None, ignore_no_migrations=True)
             for app_label, migration_name in changed:
                 if app_label in exclude_apps:
                     continue
@@ -417,7 +428,7 @@ class Command(BaseCommand):
                 # aborting the entire run.
                 try:
                     migration = self._load_migration(
-                        analyzer, app_label, migration_name
+                        analyzer, app_label, migration_name, loader=loader
                     )
                 except CommandError as e:
                     self.stderr.write(self.style.WARNING(f"Skipping: {e}"))
@@ -427,6 +438,7 @@ class Command(BaseCommand):
                         migration=migration,
                         app_label=app_label,
                         migration_name=migration_name,
+                        loader=loader,
                     )
                 )
         elif new_only:

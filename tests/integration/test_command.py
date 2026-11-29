@@ -439,6 +439,36 @@ def test_since_commit_analyzes_only_committed_migrations():
     assert {i["migration_name"] for i in issues} == {"0005_drop_column"}
 
 
+def test_diff_mode_builds_one_loader():
+    """Diff mode reads the migration files once, not once per migration."""
+    from django.db.migrations.loader import MigrationLoader
+
+    changed = [
+        ("testapp", "0002_unsafe_not_null"),
+        ("testapp", "0005_drop_column"),
+        ("testapp", "0014_alterfield_null_false"),  # resolves the old field
+    ]
+    built = []
+
+    class CountingLoader(MigrationLoader):
+        def __init__(self, *args, **kwargs):
+            built.append(1)
+            super().__init__(*args, **kwargs)
+
+    with (
+        patch(
+            "django_safe_migrations.diff.get_changed_apps_and_migrations",
+            return_value=changed,
+        ),
+        patch("django.db.migrations.loader.MigrationLoader", CountingLoader),
+    ):
+        result = run(diff="main", format="json")
+
+    assert len(built) == 1
+    names = {i["migration_name"] for i in result.json()["issues"]}
+    assert names == {name for _, name in changed}
+
+
 def test_diff_and_since_commit_are_mutually_exclusive():
     result = run(diff="main", since_commit="abc123")
     assert result.code == 2

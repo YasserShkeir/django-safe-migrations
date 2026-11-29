@@ -104,6 +104,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--diff` / `--since-commit` read the migration files once.** They built a
+  `MigrationLoader` for every changed migration (and another for each
+  `AlterField`), and with `--cache` keyed each entry on the migration's own
+  file, so editing an ancestor did not invalidate it. One loader is now shared
+  and the cache key covers the dependencies, as in a whole-app run. The first
+  `--diff --cache` run after upgrading recomputes its entries. Findings are
+  unchanged.
 - **`makemigrations` lint output goes to stderr.** It was written to stdout,
   after Django's own output, so `makemigrations --scriptable` (which should
   print only the new file paths) printed the lint report too. Scripts that read
