@@ -79,7 +79,11 @@ class GitHubPRReporter(BaseReporter):
         # Group issues by migration file (preserving a stable order).
         by_file: dict[str, list[Issue]] = {}
         for issue in issues:
-            key = issue.file_path or "(unknown migration)"
+            key = (
+                self._relative_path(issue.file_path)
+                if issue.file_path
+                else "(unknown migration)"
+            )
             by_file.setdefault(key, []).append(issue)
 
         lines: list[str] = [f"## {_TITLE}", ""]

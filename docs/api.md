@@ -196,13 +196,16 @@ Output format:
 
 ```text
 ::group::Migration Safety Check (1 issues)
-::error file=/home/me/project/myapp/migrations/0002_add_email.py,line=15,title=[SM001] AddField(user.email)::Adding NOT NULL field 'email' to 'user' without a default value will lock the table
+::error file=myapp/migrations/0002_add_email.py,line=15,title=[SM001] AddField(user.email)::Adding NOT NULL field 'email' to 'user' without a default value will lock the table
 ::endgroup::
 ::error::Migration check failed: 1 error(s), 0 warning(s)
 ```
 
 The rule ID and operation go in the annotation `title`; the message is the
-annotation body. `file` is the path Django reports for the migration module.
+annotation body. `file` is relative to the repository root (the git root, or
+the current directory outside a repository), as workflow commands expect. The
+GitLab, GitHub PR and SARIF reporters use the same relative paths; the JSON
+and console reporters keep the absolute path Django reports.
 
 ### GitLabReporter
 
@@ -233,6 +236,12 @@ issues = analyzer.analyze_all()
 reporter = SarifReporter()
 reporter.report(issues)
 ```
+
+The document validates against the official SARIF 2.1.0 schema. Every
+`ruleId` in the results is declared in `tool.driver.rules` (built-in rules,
+`EXTRA_RULES` and `RV0xx`), each with a `helpUri` pointing at the rule's
+section of the rules reference. A fix suggestion is in the result's
+`properties.suggestion`.
 
 ### GitHubPRReporter
 

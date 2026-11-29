@@ -93,7 +93,7 @@ The SARIF output includes:
             "id": "SM001",
             "name": "NotNullWithoutDefaultRule",
             "shortDescription": { "text": "Adding NOT NULL column without default" },
-            "helpUri": "https://github.com/YasserShkeir/django-safe-migrations/blob/main/docs/rules.md"
+            "helpUri": "https://github.com/YasserShkeir/django-safe-migrations/blob/main/docs/rules.md#sm001-not-null-without-default"
           }
         ]
       }
@@ -108,7 +108,8 @@ The SARIF output includes:
             "artifactLocation": { "uri": "myapp/migrations/0002_add_email.py" },
             "region": { "startLine": 15 }
           }
-        }]
+        }],
+        "properties": { "suggestion": "Safe pattern for adding NOT NULL field: ..." }
       }
     ]
   }]

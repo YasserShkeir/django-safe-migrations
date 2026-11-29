@@ -69,7 +69,9 @@ class GitHubReporter(BaseReporter):
         params = []
 
         if issue.file_path:
-            params.append(f"file={self._escape_property(issue.file_path)}")
+            # Workflow commands take repository-relative paths.
+            path = self._relative_path(issue.file_path)
+            params.append(f"file={self._escape_property(path)}")
         if issue.line_number:
             params.append(f"line={issue.line_number}")
 
