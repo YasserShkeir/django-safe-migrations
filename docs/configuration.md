@@ -22,11 +22,13 @@ warnings_as_errors = ["SM002", "SM003"]
 ## Linting at generation time and blocking migrate
 
 - **`makemigrations` linting** — once the app is installed, `makemigrations`
-  analyses newly generated migrations and warns about safety issues. It is
-  warn-only by default; pass `--lint-strict` to fail, or `--no-lint` to skip.
+  analyses newly generated migrations and warns about safety issues on stderr
+  (stdout keeps Django's own output, so `--scriptable` prints only the new
+  file paths). It is warn-only by default; pass `--lint-strict` to fail, or
+  `--no-lint` (or `LINT_ON_MAKEMIGRATIONS = False`, below) to skip.
 - **`migrate` blocking** — set `BLOCK_UNSAFE = True` (below) to register a Django
-  system check that prevents `migrate` from running while ERROR-level migration
-  issues exist.
+  system check that prevents `migrate` from running while a migration that is
+  not yet applied has an ERROR-level issue.
 
 ## Django Settings
 
@@ -207,13 +209,50 @@ SAFE_MIGRATIONS = {
 
 ### `BLOCK_UNSAFE`
 
-When `True`, an opt-in Django system check reports ERROR-level migration issues,
-so `migrate` (and other commands) refuse to run while unsafe migrations exist.
-Disabled by default:
+When `True`, an opt-in Django system check makes `migrate` refuse to run while
+a migration that is not yet applied to the target database has an ERROR-level
+issue. Disabled by default:
 
 ```python
 SAFE_MIGRATIONS = {
     "BLOCK_UNSAFE": True,
+}
+```
+
+- Only migrations missing from the database's `django_migrations` table are
+  analysed, so issues in migrations that already ran never block.
+- The check runs only for commands that name a database: `migrate` (its
+  `--database`, default `default`) and `check --database <alias>`. `runserver`,
+  `makemigrations`, `check_migrations`, `createsuperuser` and other commands
+  are not blocked. `migrate --skip-checks` bypasses it.
+- `EXCLUDED_APPS`, `DISABLED_RULES`, severity overrides and inline suppression
+  comments apply as in `check_migrations`.
+- On a fresh database every migration is unapplied; list known issues in a
+  baseline (below) so they do not block it.
+
+### `LINT_ON_MAKEMIGRATIONS`
+
+Set to `False` to stop `makemigrations` linting the migrations it creates (the
+same as passing `--no-lint` every time). `--lint-strict` still lints. Default
+`True`:
+
+```python
+SAFE_MIGRATIONS = {
+    "LINT_ON_MAKEMIGRATIONS": False,
+}
+```
+
+### `BASELINE`
+
+Path to a baseline file (written by `check_migrations --generate-baseline`).
+Issues listed in it do not block `migrate` under `BLOCK_UNSAFE`. A file that
+cannot be read is logged and ignored, so the check keeps blocking. It does not
+change `check_migrations`, which takes `--baseline`:
+
+```python
+SAFE_MIGRATIONS = {
+    "BLOCK_UNSAFE": True,
+    "BASELINE": ".migration-baseline.json",
 }
 ```
 
@@ -638,6 +677,10 @@ rules, and only when the flag is given):
 | RV003 | `AddIndex`      | `DROP INDEX`      | INFO     |
 | RV004 | `AddConstraint` | `DROP CONSTRAINT` | INFO     |
 
+`DISABLED_RULES` (global or in `APP_RULES`) turns individual `RV0xx` rules off.
+They belong to no category, so category settings do not affect them, and
+`RULE_SEVERITY` cannot change their severity yet.
+
 This is distinct from `SM007` / `SM016`, which flag `RunSQL` / `RunPython` that
 cannot be reversed *at all*. Operations whose reverse would need to reconstruct
 lost state (`RemoveField`, `DeleteModel`, `AlterField`) are intentionally out of
@@ -702,10 +745,14 @@ python manage.py check_migrations --verbose
 
 ### `--watch`
 
-Watch migration files for changes and re-run analysis automatically:
+Watch migration files for changes and re-run analysis automatically. Each run
+uses the other options given (app labels, `--format`, `--output`,
+`--check-reverse`, `--exclude-apps`, ...); a run that finds errors does not
+stop watching:
 
 ```bash
 python manage.py check_migrations --watch
+python manage.py check_migrations myapp --watch --check-reverse
 ```
 
 Requires the `watchdog` package: `pip install django-safe-migrations[watch]`

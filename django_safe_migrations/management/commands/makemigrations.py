@@ -3,7 +3,11 @@
 Subclasses Django's ``makemigrations`` so that, after migrations are created,
 they are analysed for safety issues. By default it only *warns* (it never
 blocks creating a migration); pass ``--lint-strict`` to exit non-zero when the
-new migrations contain ERROR-level issues. Use ``--no-lint`` to skip linting.
+new migrations contain ERROR-level issues. Use ``--no-lint``, or
+``SAFE_MIGRATIONS["LINT_ON_MAKEMIGRATIONS"] = False``, to skip linting.
+
+Lint output goes to stderr, so stdout keeps only Django's own output (with
+``--scriptable``, only the paths of the generated files).
 
 The linting is wrapped so it can never break ``makemigrations`` itself.
 """
@@ -36,15 +40,19 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         """Generate migrations, then lint them (warn-only by default)."""
         super().handle(*args, **options)
+        from django_safe_migrations.conf import get_lint_on_makemigrations
 
+        strict = bool(options.get("lint_strict"))
         if (
             options.get("no_lint")
             or options.get("dry_run")
             or options.get("check_changes")
+            # --lint-strict is an explicit request to lint.
+            or not (strict or get_lint_on_makemigrations())
         ):
             return
 
-        self._lint_migrations(strict=bool(options.get("lint_strict")))
+        self._lint_migrations(strict=strict)
 
     def _lint_migrations(self, strict: bool) -> None:
         """Analyse migrations and report issues; optionally exit non-zero."""
@@ -63,9 +71,13 @@ class Command(BaseCommand):
         if not issues:
             return
 
-        self.stdout.write(self.style.WARNING("\nMigration safety issues detected:"))
+        # stderr, not stdout: stdout carries makemigrations' own output and,
+        # with --scriptable, only the paths of the generated files.
+        self.stderr.write(
+            "\nMigration safety issues detected:", style_func=self.style.WARNING
+        )
         for issue in issues:
-            self.stdout.write(f"  {issue}")
+            self.stderr.write(f"  {issue}", style_func=lambda text: text)
 
         errors = [i for i in issues if i.severity is Severity.ERROR]
         if errors and strict:

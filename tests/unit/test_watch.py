@@ -58,3 +58,49 @@ class TestWatchMigrations:
         with patch("django_safe_migrations.watch._HAS_WATCHDOG", False):
             with pytest.raises(ImportError, match="watchdog is required"):
                 watch_migrations()
+
+
+def _watch(*args, runs=2, **options):
+    """Run check_migrations --watch with a fake watcher that fires ``runs`` times."""
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    def fake_watch(paths=None, callback=None):
+        for _ in range(runs):
+            callback()
+
+    out, err = StringIO(), StringIO()
+    with patch("django_safe_migrations.watch.watch_migrations", fake_watch):
+        call_command(
+            "check_migrations", *args, watch=True, stdout=out, stderr=err, **options
+        )
+    return out.getvalue(), err.getvalue()
+
+
+def test_watch_mode_applies_the_other_options():
+    """Regression: --watch ignored every other option (app labels, --format...)."""
+    import json
+
+    out, _ = _watch("testapp", format="json", check_reverse=True)
+
+    decoder = json.JSONDecoder()
+    text, runs = out.strip(), []
+    while text:
+        doc, end = decoder.raw_decode(text)
+        runs.append(doc)
+        text = text[end:].strip()
+    # Two runs: the first one's exit 1 (testapp has ERRORs) did not stop it.
+    assert len(runs) == 2
+    for run in runs:
+        assert {i["app_label"] for i in run["issues"]} == {"testapp"}
+        assert any(i["rule_id"].startswith("RV") for i in run["issues"])
+
+
+def test_watch_mode_keeps_going_after_an_error():
+    with patch(
+        "django_safe_migrations.analyzer.MigrationAnalyzer.analyze_app",
+        side_effect=RuntimeError("broken migration"),
+    ):
+        _, err = _watch("testapp")
+    assert err.count("Error during analysis: broken migration") == 2

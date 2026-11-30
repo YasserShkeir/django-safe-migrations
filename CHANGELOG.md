@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`LINT_ON_MAKEMIGRATIONS` setting** (default `True`). Set it to `False` to
+  stop `makemigrations` linting, the same as `--no-lint` on every run;
+  `--lint-strict` still lints.
+- **`BASELINE` setting.** Path to a baseline file whose issues do not block
+  `migrate` under `BLOCK_UNSAFE` (needed on a fresh database, where every
+  migration is unapplied). `check_migrations` still takes `--baseline`.
 - **Django 5.2, Django 6.1 and Python 3.15** are now tested in CI and listed
   as supported. Django 5.2, the current LTS, was missing from both.
 - **Migration-level suppression (`safe-migrations: ignore-migration ...`).**
@@ -98,6 +104,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `django_safe_migrations.analyzer.is_operation_suppressed`, importable in
+  0.7.1, is importable again (the migration-level suppression change had
+  dropped the import). It is deprecated like `suppression.is_operation_suppressed`.
+- **`--diff` / `--since-commit` read the migration files once.** They built a
+  `MigrationLoader` for every changed migration (and another for each
+  `AlterField`), and with `--cache` keyed each entry on the migration's own
+  file, so editing an ancestor did not invalidate it. One loader is now shared
+  and the cache key covers the dependencies, as in a whole-app run. The first
+  `--diff --cache` run after upgrading recomputes its entries. Findings are
+  unchanged.
+- **`makemigrations` lint output goes to stderr.** It was written to stdout,
+  after Django's own output, so `makemigrations --scriptable` (which should
+  print only the new file paths) printed the lint report too. Scripts that read
+  the lint report from stdout must read stderr instead.
+- **`--watch` applies the other options.** Each run ignored every other
+  option and printed a console report of all apps. It now runs the command
+  with the options given (app labels, `--format`, `--output`,
+  `--check-reverse`, `--exclude-apps`, ...). A run that finds errors, or
+  fails, is reported and watching continues.
+- **`DISABLED_RULES` turns off `RV0xx` rules.** `--check-reverse` findings
+  ignored `DISABLED_RULES`, so with `--fail-on-warning` every `AddField`
+  failed the build with no off-switch. Global and per-app `DISABLED_RULES`
+  now apply; category settings still do not (RV rules have no category).
+- **Configuration warnings catch the common mistakes.** `check_migrations`
+  now warns about an unknown setting (`DISABLE_RULES` → "Did you mean
+  `DISABLED_RULES`?"), at the top level and in `APP_RULES` entries; a string
+  where a list is expected (one warning, not one per character); an invalid
+  severity such as `"low"` (it was, and still is, ignored); and unknown IDs in
+  `WARNINGS_AS_ERRORS`. `RV0xx` IDs are no longer called unknown in
+  `DISABLED_RULES` / `WARNINGS_AS_ERRORS`. These are log warnings only; exit
+  codes do not change.
+- **`SAFE_MIGRATIONS = None`** is treated as no configuration instead of
+  raising `TypeError`.
+- **`BLOCK_UNSAFE` blocks only `migrate`, and only for migrations not yet
+  applied.** The system check analysed every migration, applied or not, and
+  ran for every command with system checks: `check_migrations` itself,
+  `makemigrations`, `runserver`, `createsuperuser`, `dumpdata`, ... One ERROR
+  in a migration that ran long ago blocked the project. It is now a
+  `database`-tagged check that runs only when a command names a database
+  (`migrate`, `check --database`), and it analyses the migrations missing from
+  that database's `django_migrations` table. The setting keeps its name and
+  meaning: `migrate` still refuses to apply an unsafe migration.
 - **SM027 (missing merge migration) now runs.** It was documented as an
   ERROR but its graph check was never called. A whole-app analysis now
   reports an app with more than one leaf migration. Such an app cannot run
