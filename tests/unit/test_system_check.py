@@ -107,17 +107,23 @@ def test_never_crashes_on_analyzer_error():
             assert check_migration_safety(databases=["default"]) == []
 
 
-def test_check_with_database_blocks(disk_loader):
+# These two run Django's own system checks too, and on MySQL those ask the
+# server for its version, so they need a connection.
+
+
+def test_check_with_database_blocks(disk_loader, django_db_blocker):
     """``check --database`` (and ``migrate``, which passes its target) blocks."""
-    with override_settings(SAFE_MIGRATIONS=ON):
+    with override_settings(SAFE_MIGRATIONS=ON), django_db_blocker.unblock():
         with pytest.raises(SystemCheckError, match="safe_migrations.SM001"):
             call_command("check", databases=["default"], stdout=StringIO())
 
 
-def test_check_migrations_is_not_blocked_by_its_own_check(disk_loader):
+def test_check_migrations_is_not_blocked_by_its_own_check(
+    disk_loader, django_db_blocker
+):
     """Regression: with BLOCK_UNSAFE on, check_migrations raised SystemCheckError."""
     out = StringIO()
-    with override_settings(SAFE_MIGRATIONS=ON):
+    with override_settings(SAFE_MIGRATIONS=ON), django_db_blocker.unblock():
         with pytest.raises(SystemExit):  # it reports the ERRORs and exits 1
             call_command(
                 "check_migrations",
