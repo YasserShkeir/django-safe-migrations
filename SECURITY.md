@@ -4,7 +4,10 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
+| 0.8.x   | :white_check_mark: |
+| < 0.8   | :x:                |
+
+Fixes go into the latest release. Upgrading within 0.8.x needs no changes.
 
 ## Reporting a Vulnerability
 
@@ -13,7 +16,7 @@ We take security issues seriously. If you discover a security vulnerability in d
 ### How to Report
 
 1. **Do NOT** create a public GitHub issue for security vulnerabilities
-2. Email security concerns to: **shkeiryasser@gmail.com**
+2. Report it privately on GitHub: [open a security advisory](https://github.com/YasserShkeir/django-safe-migrations/security/advisories/new). Or email **shkeiryasser@gmail.com**
 3. Include the following in your report:
    - Description of the vulnerability
    - Steps to reproduce

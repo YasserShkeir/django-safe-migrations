@@ -79,6 +79,7 @@ docs = [
 Homepage = "https://github.com/YasserShkeir/django-safe-migrations"
 Documentation = "https://django-safe-migrations.readthedocs.io/"
 Repository = "https://github.com/YasserShkeir/django-safe-migrations"
+Issues = "https://github.com/YasserShkeir/django-safe-migrations/issues"
 Changelog = "https://github.com/YasserShkeir/django-safe-migrations/blob/main/CHANGELOG.md"
 Funding = "https://www.yasser-shkeir.com/donate"
 
