@@ -19,6 +19,7 @@ from django_safe_migrations.conf import (
     get_disabled_categories,
     get_disabled_rules,
     get_enabled_categories,
+    get_enabled_rules,
     get_excluded_apps,
     get_extra_rules,
     get_fail_on_warning,
@@ -266,6 +267,11 @@ VALIDATION = [
         id="valid",
     ),
     pytest.param(
+        {"ENABLED_RULES": ["SM001", "SM002"]},
+        [],
+        id="valid_enabled_rules",
+    ),
+    pytest.param(
         {
             "DISABLED_RULES": ["SM001", "SM002"],
             "DISABLED_CATEGORIES": ["indexes", "postgresql"],
@@ -294,6 +300,11 @@ VALIDATION = [
         {"DISABLE_RULES": ["SM001"]},
         [("setting", "DISABLE_RULES", "did you mean 'DISABLED_RULES'")],
         id="unknown_setting",
+    ),
+    pytest.param(
+        {"ENABLE_RULES": ["SM001"]},
+        [("setting", "ENABLE_RULES", "did you mean 'ENABLED_RULES'")],
+        id="unknown_enabled_setting",
     ),
     pytest.param(
         {"DISABLED_RULES": "SM0010"},
@@ -370,12 +381,33 @@ VALIDATION = [
         id="app_config_not_a_dict",
     ),
     pytest.param(
-        {"DISABLED_RULES": ["SM999", "SM888"], "DISABLED_CATEGORIES": ["bad1", "bad2"]},
-        [("SM999",), ("SM888",), ("bad1",), ("bad2",)],
+        {
+            "ENABLED_RULES": ["SM000", "SM898"],
+            "DISABLED_RULES": ["SM999", "SM888"],
+            "DISABLED_CATEGORIES": ["bad1", "bad2"],
+        },
+        [
+            ("SM000",),
+            ("SM898",),
+            ("SM999",),
+            ("SM888",),
+            ("bad1",),
+            ("bad2",),
+        ],
         id="several_errors",
     ),
     pytest.param(
         {"DISABLED_RULES": ["SM001", "", "SM002"]}, [("''",)], id="empty_rule_id"
+    ),
+    pytest.param(
+        {"ENABLED_RULES": ["SM001", "", "SM002"]},
+        [("''",)],
+        id="empty_rule_id_in_enabled_rules",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": {"ENABLED_RULES": ["SM001"]}}},
+        [("ENABLED_RULES", "myapp")],
+        id="enabled_rules_is_global_only",
     ),
 ]
 
@@ -439,3 +471,25 @@ def test_settings_win_over_pyproject(monkeypatch):
         cfg = conf.get_config()
     assert cfg["DATABASE_VENDOR"] == "postgresql"  # settings win
     assert cfg["DISABLED_RULES"] == ["SM006"]  # pyproject-only key kept
+
+
+def test_get_enabled_returns_empty_by_default():
+    """Test returns none when setting not specified."""
+    with patch("django_safe_migrations.conf.settings") as mock_settings:
+        mock_settings.SAFE_MIGRATIONS = {}
+
+        result = get_enabled_rules()
+
+        assert result == []
+
+
+def test_get_enabled_returns_enabled_rules_from_settings():
+    """Test returns enabled rules from settings."""
+    with patch("django_safe_migrations.conf.settings") as mock_settings:
+        mock_settings.SAFE_MIGRATIONS = {
+            "ENABLED_RULES": ["SM006", "SM008"],
+        }
+
+        result = get_enabled_rules()
+
+        assert result == ["SM006", "SM008"]

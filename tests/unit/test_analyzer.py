@@ -136,6 +136,118 @@ class TestMigrationAnalyzer:
         assert not any(issue.rule_id == "SM001" for issue in issues)
         assert any(issue.rule_id == "SM002" for issue in issues)
 
+    @override_settings(
+        SAFE_MIGRATIONS={
+            "ENABLED_RULES": ["SM001"],
+        }
+    )
+    def test_enabled_rules_via_config(self, mock_migration_factory):
+        """Only the rules listed in ENABLED_RULES run."""
+        operations = [
+            migrations.AddField(
+                model_name="user",
+                name="email",
+                field=models.CharField(max_length=255),  # Would trigger SM001
+            ),
+            migrations.RemoveField(
+                model_name="user",
+                name="old_field",
+            ),  # Would trigger SM002
+        ]
+        migration = mock_migration_factory(operations)
+
+        analyzer = MigrationAnalyzer(
+            db_vendor="postgresql",
+        )
+        issues = analyzer.analyze_migration(migration)
+
+        # SM001 should still be found because it is enabled, SM002 should be skipped
+        assert any(issue.rule_id == "SM001" for issue in issues)
+        assert not any(issue.rule_id == "SM002" for issue in issues)
+
+    @override_settings(
+        SAFE_MIGRATIONS={
+            "ENABLED_RULES": ["SM001", "SM002"],
+            "DISABLED_RULES": ["SM001"],
+        }
+    )
+    def test_disabled_rule_wins_over_enabled_rule(self, mock_migration_factory):
+        """A rule in both ENABLED_RULES and DISABLED_RULES does not run."""
+        operations = [
+            migrations.AddField(
+                model_name="user",
+                name="email",
+                field=models.CharField(max_length=255),  # Would trigger SM001
+            ),
+            migrations.RemoveField(
+                model_name="user",
+                name="old_field",
+            ),  # Would trigger SM002
+        ]
+        migration = mock_migration_factory(operations)
+
+        analyzer = MigrationAnalyzer(
+            db_vendor="postgresql",
+        )
+        issues = analyzer.analyze_migration(migration)
+
+        # SM001 should not be run, but SM002 should be run
+        assert not any(issue.rule_id == "SM001" for issue in issues)
+        assert any(issue.rule_id == "SM002" for issue in issues)
+
+    @override_settings(
+        SAFE_MIGRATIONS={
+            "ENABLED_RULES": [],
+        }
+    )
+    def test_empty_enabled_rules_runs_all(self, mock_migration_factory):
+        """An empty ENABLED_RULES runs every rule."""
+        operations = [
+            migrations.AddField(
+                model_name="user",
+                name="email",
+                field=models.CharField(max_length=255),  # Would trigger SM001
+            ),
+            migrations.RemoveField(
+                model_name="user",
+                name="old_field",
+            ),  # Would trigger SM002
+        ]
+        migration = mock_migration_factory(operations)
+
+        analyzer = MigrationAnalyzer(
+            db_vendor="postgresql",
+        )
+        issues = analyzer.analyze_migration(migration)
+
+        # Both should be raised
+        assert any(issue.rule_id == "SM001" for issue in issues)
+        assert any(issue.rule_id == "SM002" for issue in issues)
+
+    @override_settings(SAFE_MIGRATIONS={"ENABLED_RULES": ["SM001"]})
+    def test_constructor_disabled_rules_ignores_enabled_rules(
+        self, mock_migration_factory
+    ):
+        """``disabled_rules=`` replaces the settings, ENABLED_RULES included."""
+        operations = [
+            migrations.AddField(
+                model_name="user",
+                name="email",
+                field=models.CharField(max_length=255),  # Would trigger SM001
+            ),
+            migrations.RemoveField(
+                model_name="user",
+                name="old_field",
+            ),  # Would trigger SM002
+        ]
+        migration = mock_migration_factory(operations)
+
+        analyzer = MigrationAnalyzer(db_vendor="postgresql", disabled_rules=[])
+        issues = analyzer.analyze_migration(migration)
+
+        assert any(issue.rule_id == "SM001" for issue in issues)
+        assert any(issue.rule_id == "SM002" for issue in issues)
+
 
 class TestErrorRecovery:
     """Tests for error recovery with malformed migrations."""

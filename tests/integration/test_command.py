@@ -274,6 +274,15 @@ SETTINGS_CASES = [
         {"SM001"},
         {"SM019", "SM023", "SM035", "SM036"},
     ),
+    # Enabled rule does not run if entire category is disabled
+    (
+        {
+            "DISABLED_CATEGORIES": ["informational", "naming"],
+            "ENABLED_RULES": ["SM001", "SM019", "SM023", "SM035"],
+        },
+        {"SM001"},
+        {"SM019", "SM023", "SM035", "SM036"},
+    ),
     (
         {"APP_RULES": {"testapp": {"DISABLED_RULES": ["SM001", "SM002"]}}},
         {"SM007"},
@@ -289,6 +298,19 @@ SETTINGS_CASES = [
         {"DISABLED_RULES": ["SM001"], "APP_RULES": {"testapp": {"DISABLED_RULES": []}}},
         {"SM002", "SM007"},
         {"SM001"},
+    ),
+    # Enabled rules
+    ({"ENABLED_RULES": ["SM001"]}, {"SM001"}, {"SM002"}),
+    (
+        {"ENABLED_RULES": ["SM001", "SM002", "SM003"]},
+        {"SM001", "SM002", "SM003"},
+        {"SM007"},
+    ),
+    # disabled rule overrides an enabled rule
+    (
+        {"ENABLED_RULES": ["SM001", "SM002", "SM003"], "DISABLED_RULES": ["SM001"]},
+        {"SM002", "SM003"},
+        {"SM001", "SM007"},
     ),
 ]
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ENABLED_RULES` setting** (default empty, meaning every rule). Lists the
+  only rules that run, including `RV0xx` and custom rules, so checks can be
+  switched on one at a time. `DISABLED_RULES` and the category settings still
+  apply on top. Unknown rule IDs are warned about.
+
 ## [0.8.0] - 2026-11-30
 
 ### Added

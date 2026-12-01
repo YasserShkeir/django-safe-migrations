@@ -166,6 +166,14 @@ def test_disabled_rules_turn_off_reverse_rules(config, absent):
     assert _rv_ids(config) == everything - {absent}
 
 
+def test_enabled_rules_covers_reverse_rules():
+    """ENABLED_RULES is a full allowlist: unlisted RV rules do not run."""
+    everything = _rv_ids({})
+    assert "RV001" in everything
+    assert _rv_ids({"ENABLED_RULES": ["SM001"]}) == set()
+    assert _rv_ids({"ENABLED_RULES": ["RV001"]}) == {"RV001"}
+
+
 def test_categories_do_not_switch_off_reverse_rules():
     """RV rules belong to no category; ENABLED_CATEGORIES leaves them on."""
     assert _rv_ids({"ENABLED_CATEGORIES": ["postgresql"]}) == _rv_ids({})

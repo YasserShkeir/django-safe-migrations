@@ -46,6 +46,9 @@ SAFE_MIGRATIONS = {
     # Enable only specific categories (whitelist mode)
     # "ENABLED_CATEGORIES": ["destructive", "high-risk"],
 
+    # Enable specific rules by ID
+    # "ENABLED_RULES": ["SM001"],
+
     # Override severity levels for specific rules
     "RULE_SEVERITY": {
         "SM002": "INFO",  # Downgrade from WARNING to INFO
@@ -140,6 +143,28 @@ SAFE_MIGRATIONS = {
     If both `ENABLED_CATEGORIES` and `DISABLED_CATEGORIES` are set,
     `ENABLED_CATEGORIES` is applied first (whitelist), then
     `DISABLED_CATEGORIES` removes rules from that set.
+
+### `ENABLED_RULES`
+
+When set, enables **whitelist mode**: only the listed rules run. Useful for
+switching checks on one at a time in an existing project:
+
+```python
+SAFE_MIGRATIONS = {
+    # Only check NOT NULL columns without a default and dropped columns
+    "ENABLED_RULES": ["SM001", "SM002"],
+}
+```
+
+- It covers every rule, including the `RV0xx` rollback rules
+  (`--check-reverse`) and custom rules from `EXTRA_RULES`: a rule that is not
+  listed does not run.
+- `DISABLED_RULES`, `DISABLED_CATEGORIES` and `ENABLED_CATEGORIES` still
+  apply on top, so a rule that is listed but also disabled does not run.
+- An empty list (the default) means every rule runs.
+- It is a global setting; it is not read from `APP_RULES`.
+- An unknown rule ID (a typo such as `"SM01"`) is reported by the
+  configuration check, because it would otherwise silently match nothing.
 
 ### `RULE_SEVERITY`
 
