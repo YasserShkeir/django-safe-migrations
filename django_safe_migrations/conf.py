@@ -177,6 +177,7 @@ DEFAULTS: dict[str, Any] = {
     "DISABLED_RULES": [],
     "DISABLED_CATEGORIES": [],
     "ENABLED_CATEGORIES": [],  # Empty = all categories enabled
+    "ENABLED_RULES": [],  # Empty = all rules enabled
     "RULE_SEVERITY": {},
     "EXCLUDED_APPS": [
         "admin",
@@ -282,6 +283,19 @@ def get_disabled_rules() -> list[str]:
     config = get_config()
     disabled: list[str] = config.get("DISABLED_RULES", [])
     return disabled
+
+
+def get_enabled_rules() -> list[str]:
+    """Get list of enabled rule IDs.
+
+    Rule disablement holds precedence over rule enablement.
+
+    Returns:
+        A list of rule IDs to be enabled (e.g., ["SM006", "SM008"]).
+    """
+    config = get_config()
+    enabled: list[str] = config.get("ENABLED_RULES", [])
+    return enabled
 
 
 def get_severity_overrides() -> dict[str, Severity]:
@@ -485,6 +499,11 @@ def is_rule_enabled(rule_id: str) -> bool:
     Returns:
         True if the rule should run, False otherwise.
     """
+    # If enabled rules set in config and is truthy (not empty list), being
+    # missing from enabled rules means it is disabled
+    if (enabled_rules := get_enabled_rules()) and rule_id not in enabled_rules:
+        return False
+
     # Check individual disable first
     if is_rule_disabled(rule_id):
         return False
@@ -700,6 +719,7 @@ _LIST_KEYS = (
     "DISABLED_RULES",
     "DISABLED_CATEGORIES",
     "ENABLED_CATEGORIES",
+    "ENABLED_RULES",
     "EXCLUDED_APPS",
     "EXTRA_RULES",
     "WARNINGS_AS_ERRORS",
@@ -709,6 +729,7 @@ _APP_KEYS = (
     "DISABLED_RULES",
     "DISABLED_CATEGORIES",
     "ENABLED_CATEGORIES",
+    "ENABLED_RULES",
     "RULE_SEVERITY",
 )
 
@@ -777,7 +798,8 @@ def validate_config() -> list[str]:
     - Unknown settings (e.g. ``DISABLE_RULES``), at the top level and in
       APP_RULES entries
     - Settings of the wrong type (a string where a list is expected, ...)
-    - Invalid rule IDs in DISABLED_RULES, RULE_SEVERITY and WARNINGS_AS_ERRORS
+    - Invalid rule IDs in DISABLED_RULES, ENABLED_RULES, RULE_SEVERITY and
+      WARNINGS_AS_ERRORS
     - Invalid severity values in RULE_SEVERITY
     - Invalid category names in DISABLED_CATEGORIES and ENABLED_CATEGORIES
     - Invalid app configurations in APP_RULES
@@ -816,6 +838,10 @@ def validate_config() -> list[str]:
 
     def values(key: str, default: Any) -> Any:
         return default if key in broken else config.get(key) or default
+
+    warnings.extend(
+        _unknown(values("ENABLED_RULES", []), any_rule_ids, "rule ID in ENABLED_RULES")
+    )
 
     warnings.extend(
         _unknown(

@@ -46,6 +46,9 @@ SAFE_MIGRATIONS = {
     # Enable only specific categories (whitelist mode)
     # "ENABLED_CATEGORIES": ["destructive", "high-risk"],
 
+    # Enable specific rules by ID
+    # "ENABLED_RULES": ["SM001"],
+
     # Override severity levels for specific rules
     "RULE_SEVERITY": {
         "SM002": "INFO",  # Downgrade from WARNING to INFO
@@ -136,10 +139,21 @@ SAFE_MIGRATIONS = {
 }
 ```
 
+### `ENABLED_RULES`
+
+When set, enables **whitelist mode** — only the specified rules will run:
+
+```python
+SAFE_MIGRATIONS = {
+    # Only check high-risk and destructive operations
+    "ENABLED_RULES": ["SM001", "SM002"],
+}
+```
+
 !!! note
-    If both `ENABLED_CATEGORIES` and `DISABLED_CATEGORIES` are set,
-    `ENABLED_CATEGORIES` is applied first (whitelist), then
-    `DISABLED_CATEGORIES` removes rules from that set.
+    If both `ENABLED_RULES` and `DISABLED_RULES` are set,
+    `ENABLED_RULES` is applied first (whitelist), then
+    `DISABLED_RULES` removes rules from that set.
 
 ### `RULE_SEVERITY`
 

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from django_safe_migrations.conf import (
     get_app_config,
     get_disabled_rules,
+    get_enabled_rules,
     get_excluded_apps,
     get_rule_severity_for_app,
     is_rule_enabled_for_app,
@@ -103,7 +104,16 @@ class MigrationAnalyzer:
         # Memoise per-file SHA-256 so each migration file is hashed once per run
         # even though it appears in many migrations' dependency closures.
         self._file_hash_memo: dict[str, str] = {}
-        self.rules = rules or get_all_rules(self.db_vendor)
+
+        available_rules = rules or get_all_rules(self.db_vendor)
+
+        if enabled_rules := get_enabled_rules():
+            self.rules = [
+                rule for rule in available_rules if rule.rule_id in enabled_rules
+            ]
+        else:
+            self.rules = available_rules
+
         logger.debug(
             "Initialized analyzer: db_vendor=%s, rules=%d, disabled_rules=%s",
             self.db_vendor,
