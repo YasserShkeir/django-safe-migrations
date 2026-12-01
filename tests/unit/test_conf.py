@@ -269,7 +269,7 @@ VALIDATION = [
     pytest.param(
         {"ENABLED_RULES": ["SM001", "SM002"]},
         [],
-        id="valid",
+        id="valid_enabled_rules",
     ),
     pytest.param(
         {
@@ -400,7 +400,14 @@ VALIDATION = [
         {"DISABLED_RULES": ["SM001", "", "SM002"]}, [("''",)], id="empty_rule_id"
     ),
     pytest.param(
-        {"ENABLED_RULES": ["SM001", "", "SM002"]}, [("''",)], id="empty_rule_id"
+        {"ENABLED_RULES": ["SM001", "", "SM002"]},
+        [("''",)],
+        id="empty_rule_id_in_enabled_rules",
+    ),
+    pytest.param(
+        {"APP_RULES": {"myapp": {"ENABLED_RULES": ["SM001"]}}},
+        [("ENABLED_RULES", "myapp")],
+        id="enabled_rules_is_global_only",
     ),
 ]
 

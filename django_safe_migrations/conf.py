@@ -489,9 +489,10 @@ def is_rule_enabled(rule_id: str) -> bool:
     """Check if a rule is enabled (considering all disable mechanisms).
 
     This checks:
-    1. Individual DISABLED_RULES
-    2. DISABLED_CATEGORIES
-    3. ENABLED_CATEGORIES (whitelist mode)
+    1. ENABLED_RULES (allowlist; empty means every rule)
+    2. Individual DISABLED_RULES
+    3. DISABLED_CATEGORIES
+    4. ENABLED_CATEGORIES (whitelist mode)
 
     Args:
         rule_id: The rule ID to check.
@@ -499,8 +500,7 @@ def is_rule_enabled(rule_id: str) -> bool:
     Returns:
         True if the rule should run, False otherwise.
     """
-    # If enabled rules set in config and is truthy (not empty list), being
-    # missing from enabled rules means it is disabled
+    # A non-empty ENABLED_RULES switches off every rule it does not list.
     if (enabled_rules := get_enabled_rules()) and rule_id not in enabled_rules:
         return False
 
@@ -729,7 +729,6 @@ _APP_KEYS = (
     "DISABLED_RULES",
     "DISABLED_CATEGORIES",
     "ENABLED_CATEGORIES",
-    "ENABLED_RULES",
     "RULE_SEVERITY",
 )
 

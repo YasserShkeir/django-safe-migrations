@@ -104,16 +104,7 @@ class MigrationAnalyzer:
         # Memoise per-file SHA-256 so each migration file is hashed once per run
         # even though it appears in many migrations' dependency closures.
         self._file_hash_memo: dict[str, str] = {}
-
-        available_rules = rules or get_all_rules(self.db_vendor)
-
-        if enabled_rules := get_enabled_rules():
-            self.rules = [
-                rule for rule in available_rules if rule.rule_id in enabled_rules
-            ]
-        else:
-            self.rules = available_rules
-
+        self.rules = rules or get_all_rules(self.db_vendor)
         logger.debug(
             "Initialized analyzer: db_vendor=%s, rules=%d, disabled_rules=%s",
             self.db_vendor,
@@ -141,11 +132,12 @@ class MigrationAnalyzer:
         return is_rule_enabled_for_app(rule_id, app_label)
 
     def _is_reverse_rule_disabled(self, rule_id: str, app_label: Optional[str]) -> bool:
-        """Return True if an RV rule is listed in DISABLED_RULES.
+        """Return True if an RV rule is switched off by the settings.
 
-        RV rules honour the global and per-app DISABLED_RULES (and the
-        analyzer's ``disabled_rules``), not categories: they belong to none,
-        so ENABLED_CATEGORIES would otherwise switch them all off.
+        RV rules honour ENABLED_RULES and the global and per-app
+        DISABLED_RULES (and the analyzer's ``disabled_rules``), not
+        categories: they belong to none, so ENABLED_CATEGORIES would
+        otherwise switch them all off.
 
         Args:
             rule_id: An ``RV0xx`` rule ID.
@@ -153,6 +145,9 @@ class MigrationAnalyzer:
         """
         if self._disabled_rules is not None:
             return rule_id in self._disabled_rules
+        enabled = get_enabled_rules()
+        if enabled and rule_id not in enabled:
+            return True
         app_disabled = (
             get_app_config(app_label).get("DISABLED_RULES") or [] if app_label else []
         )
