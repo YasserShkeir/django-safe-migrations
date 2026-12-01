@@ -59,13 +59,13 @@ dev = [
     # Formatters, linters and mypy are pinned to the revs in
     # .pre-commit-config.yaml so local runs, CI and the hooks agree.
     "black==26.10.1; python_version >= '3.10'",
-    "flake8==7.0.0",
+    "flake8==7.4.1; python_version >= '3.10'",
     "flake8-docstrings>=1.7",
-    "isort==5.13.2",
-    "mypy==1.9.0",
+    "isort==9.0.2; python_version >= '3.10'",
+    "mypy==2.4.1; python_version >= '3.10'",
     "pre-commit>=2.20",
     "django-stubs>=4.0",
-    "bandit==1.7.8",
+    "bandit==1.9.4; python_version >= '3.10'",
     "build>=0.8",
     "twine>=4.0",
 ]
@@ -126,7 +126,8 @@ line_length = 88
 skip = ["migrations", ".venv", ".tox"]
 
 [tool.mypy]
-python_version = "3.9"
+# mypy 2 cannot target 3.9; the Python 3.9 test jobs cover that version.
+python_version = "3.10"
 plugins = ["mypy_django_plugin.main"]
 strict = true
 warn_return_any = true
