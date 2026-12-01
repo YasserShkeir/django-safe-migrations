@@ -7,12 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-01
+
 ### Added
 
 - **`ENABLED_RULES` setting** (default empty, meaning every rule). Lists the
   only rules that run, including `RV0xx` and custom rules, so checks can be
   switched on one at a time. `DISABLED_RULES` and the category settings still
-  apply on top. Unknown rule IDs are warned about.
+  apply on top. Unknown rule IDs are warned about. (#93, thanks
+  @s-cooper18)
 
 ## [0.8.0] - 2026-11-30
 
@@ -709,7 +712,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implemented detailed security documentation regarding `EXTRA_RULES` and dynamic code loading.
 - Established security reporting policy.
 
-[Unreleased]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.6.0...v0.7.0
