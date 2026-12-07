@@ -74,6 +74,7 @@ Django Safe Migrations analyzes your Django migrations and warns you about opera
 | SM048   | `truncate_in_runsql`               | WARNING  | TRUNCATE in a migration deletes all table data                       |
 | SM049   | `transaction_nesting_in_runsql`    | ERROR    | Explicit BEGIN/COMMIT/ROLLBACK in RunSQL in an atomic migration      |
 | SM050   | `drop_database_in_runsql`          | ERROR    | DROP DATABASE/SCHEMA in a migration is catastrophic                  |
+| SM051   | `recommend_db_default`             | INFO     | Can cause deployment issues and database writes on large tables      |
 | SM054   | `multiple_heavy_ops_same_table`    | INFO     | 3+ heavy schema operations on one table in a migration               |
 | SM056   | `adding_exclusion_constraint`      | WARNING  | Exclusion constraint scans the whole table (PostgreSQL)              |
 

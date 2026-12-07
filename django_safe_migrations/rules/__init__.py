@@ -9,6 +9,7 @@ from django_safe_migrations.rules.add_field import (
     AddFieldWithDefaultRule,
     AddStoredGeneratedFieldRule,
     ExpensiveDefaultCallableRule,
+    NotNullWithoutDbDefaultRule,
     NotNullWithoutDefaultRule,
     PreferBigIntRule,
     PreferIdentityRule,
@@ -74,9 +75,10 @@ __all__ = [
     "BaseRule",
     "Issue",
     "Severity",
-    # SM001, SM022 - AddField rules
+    # SM001, SM022, SM051 - AddField rules
     "NotNullWithoutDefaultRule",
     "ExpensiveDefaultCallableRule",
+    "NotNullWithoutDbDefaultRule",
     # SM002-SM003 - RemoveField rules
     "DropColumnUnsafeRule",
     "DropTableUnsafeRule",
@@ -197,6 +199,8 @@ ALL_RULES: list[type[BaseRule]] = [
     MixedSchemaAndDataRule,  # SM038
     MultipleHeavyOpsSameTableRule,  # SM054
     AlterCompositePrimaryKeyRule,  # SM042
+    # unreleased new rules
+    NotNullWithoutDbDefaultRule,  # SM051
 ]
 
 logger = logging.getLogger("django_safe_migrations")

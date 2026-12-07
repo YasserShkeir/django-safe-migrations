@@ -1879,6 +1879,40 @@ only supported on newer database versions.
 
 ______________________________________________________________________
 
+## SM051: recommend_db_default
+
+| Property      | Value          |
+| ------------- | -------------- |
+| **Rule ID**   | SM051          |
+| **Severity**  | INFO           |
+| **Category**  | schema-changes |
+| **Databases** | All            |
+| **Django**    | 5.0+           |
+
+### What it detects
+
+New non-nullable field being added that specifies a default value but
+does not have an allowed `db_default` specified.
+
+The `db_default` value must be either static or a database function.
+
+### Why it matters
+
+The `default` value is used to fill out the values of any existing rows, then removed.
+Any further enforcement of expected value is then done at the Django layer.
+
+Depending on deployment methods, in the period of time between the migration being applied
+and the next application version being rolled out, there is no default value available
+for any newly inserted rows, which can cause failures for any code that attempts to
+update the values from the old version of the code.
+
+For Postgres, adding a column with a constant default value does not require each row of the table to
+be updated during the ALTER TABLE operation, meaning that it is able to be fast on large
+tables. The value is instead returned when a row is accessed or applied when the table is
+rewritten.
+
+______________________________________________________________________
+
 ## SM056: adding_exclusion_constraint
 
 | Field         | Value      |
