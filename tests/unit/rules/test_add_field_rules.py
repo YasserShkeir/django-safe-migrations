@@ -6,6 +6,7 @@ import uuid
 import django
 import pytest
 from django.db import migrations, models
+from django.db.models import functions
 from django.utils import timezone
 
 from django_safe_migrations.rules.add_field import (
@@ -29,6 +30,18 @@ def renow_something():
 def _with_static_db_default(field):
     """Return ``field`` with ``db_default`` set, as Django 5.0+ allows."""
     field.db_default = 0  # Any static value other than NOT_PROVIDED
+    return field
+
+
+def _with_python_func_db_default(field):
+    """Return ``field`` with ``db_default`` set, as Django 5.0+ allows."""
+    field.db_default = timezone.now  # Any Python function
+    return field
+
+
+def _with_db_function_db_default(field):
+    """Return ``field`` with ``db_default`` set, as Django 5.0+ allows."""
+    field.db_default = functions.Random
     return field
 
 
@@ -148,6 +161,24 @@ SM001_CASES = [
             name="uuid",
             field=models.UUIDField(default=uuid.uuid4),
         ),
+    ),
+    fires(
+        "detects_uuidfield_with_python_func_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=_with_python_func_db_default(models.UUIDField()),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_uuidfield_with_db_func_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=_with_db_function_db_default(models.UUIDField()),
+        ),
+        marks=NEEDS_DJANGO_50,
     ),
     silent(
         "allows_nullable_uuidfield",

@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Optional
 
 from django.db import migrations
+from django.db.models.expressions import Func
 
 from django_safe_migrations.rules.base import BaseRule, Issue, Severity
 
@@ -17,6 +18,14 @@ if TYPE_CHECKING:
 AUTO_FIELD_TYPES = frozenset({"AutoField", "BigAutoField", "SmallAutoField"})
 
 logger = logging.getLogger("django_safe_migrations")
+
+
+def _is_a_python_callable(db_default: object | type) -> bool:
+    if not callable(db_default):
+        return False
+
+    # check that is not a db operation from Django
+    return not (isinstance(db_default, type) and issubclass(db_default, Func))
 
 
 class NotNullWithoutDefaultRule(BaseRule):
@@ -81,7 +90,11 @@ class NotNullWithoutDefaultRule(BaseRule):
 
         # Check for db_default (Django 5.0+, where NOT_PROVIDED means unset)
         db_default = getattr(field, "db_default", None)
-        if db_default is not None and db_default is not NOT_PROVIDED:
+        if (
+            db_default is not None
+            and db_default is not NOT_PROVIDED
+            and not _is_a_python_callable(db_default)
+        ):
             has_default = True
 
         # Primary keys and auto fields are OK
