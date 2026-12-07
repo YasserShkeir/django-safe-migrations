@@ -220,7 +220,11 @@ class NotNullWithoutDbDefaultRule(BaseRule):
 
         # Check for db_default (Django 5.0+, where NOT_PROVIDED means unset)
         db_default = getattr(field, "db_default", None)
-        has_db_default = (db_default is not None) and (db_default is not NOT_PROVIDED)
+        has_db_default = (
+            (db_default is not None)
+            and (db_default is not NOT_PROVIDED)
+            and (not _is_a_python_callable(db_default))
+        )
 
         # Primary keys and auto fields are OK
         is_auto = (

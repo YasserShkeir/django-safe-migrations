@@ -806,6 +806,23 @@ SM051_CASES = [
         ),
     ),
     fires(
+        "detects_uuidfield_using_python_callable_for_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=_with_python_func_db_default(models.UUIDField(default=True)),
+        ),
+    ),
+    silent(
+        "allows_uuidfield_using_db_function_for_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=_with_db_function_db_default(models.UUIDField(default=True)),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    fires(
         "detects_field_without_db_default",
         migrations.AddField(
             model_name="user",
@@ -819,6 +836,14 @@ SM051_CASES = [
             model_name="user",
             name="count",
             field=_with_static_db_default(models.IntegerField(default=True)),
+        ),
+    ),
+    fires(
+        "detects_field_with_non_static_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="count",
+            field=_with_python_func_db_default(models.IntegerField(default=True)),
         ),
     ),
 ]
