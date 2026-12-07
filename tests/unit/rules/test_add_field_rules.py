@@ -26,9 +26,9 @@ def renow_something():
     return "value"
 
 
-def _with_db_default(field):
+def _with_static_db_default(field):
     """Return ``field`` with ``db_default`` set, as Django 5.0+ allows."""
-    field.db_default = 0  # Any value other than NOT_PROVIDED
+    field.db_default = 0  # Any static value other than NOT_PROVIDED
     return field
 
 
@@ -170,8 +170,9 @@ SM001_CASES = [
         migrations.AddField(
             model_name="user",
             name="count",
-            field=_with_db_default(models.IntegerField()),
+            field=_with_static_db_default(models.IntegerField()),
         ),
+        marks=NEEDS_DJANGO_50,
     ),
 ]
 
@@ -531,8 +532,9 @@ SM033_CASES = [
         migrations.AddField(
             model_name="user",
             name="count",
-            field=_with_db_default(models.IntegerField(default=0)),
+            field=_with_static_db_default(models.IntegerField(default=0)),
         ),
+        marks=NEEDS_DJANGO_50,
     ),
 ]
 
