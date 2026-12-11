@@ -148,12 +148,14 @@ class TestAnalyzerIntegration:
             "testapp", loader=loader
         )
         rv = [i for i in issues if i.rule_id.startswith("RV")]
-        assert rv
         for issue in rv:
             migration = loader.disk_migrations[("testapp", issue.migration_name)]
-            expected = get_operation_line_number(migration, issue.operation_index)
-            assert expected is not None
-            assert issue.line_number == expected
+            assert issue.line_number == get_operation_line_number(
+                migration, issue.operation_index
+            )
+        # Not all of them: an operations list built by an expression (0012,
+        # once psycopg is installed) has no line the parser can find.
+        assert any(issue.line_number is not None for issue in rv)
 
 
 def _rv_ids(config):
