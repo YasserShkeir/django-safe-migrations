@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-11
+
 ### Fixed
 
 - **Docs: `APP_RULES` is described as it works.** The configuration guide said
@@ -791,7 +793,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implemented detailed security documentation regarding `EXTRA_RULES` and dynamic code loading.
 - Established security reporting policy.
 
-[Unreleased]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/YasserShkeir/django-safe-migrations/compare/v0.7.0...v0.7.1
