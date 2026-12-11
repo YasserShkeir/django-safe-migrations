@@ -7,11 +7,14 @@ import logging
 import sys
 from typing import TYPE_CHECKING, Any, Optional
 
-from django_safe_migrations.conf import (
+# ``get_excluded_apps`` is unused here but stays importable from this module,
+# as in 0.8.1.
+from django_safe_migrations.conf import (  # noqa: F401
     get_app_config,
     get_default_excluded_apps,
     get_disabled_rules,
     get_enabled_rules,
+    get_excluded_apps,
     get_rule_severity_for_app,
     is_rule_enabled_for_app,
 )
