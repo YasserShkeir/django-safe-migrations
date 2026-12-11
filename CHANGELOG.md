@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SM001 flags a NOT NULL `ForeignKey` with `db_constraint=False`.** Such a
+  field was skipped, but `db_constraint=False` only leaves out the FOREIGN KEY
+  constraint: the column is still NOT NULL with no default, so adding it fails
+  on a table that has rows.
 - **SM018 flags `RunSQL` that runs `CONCURRENTLY` in an atomic migration.**
   `CREATE [UNIQUE] INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` and
   `REINDEX ... CONCURRENTLY` cannot run inside a transaction block, so such a
