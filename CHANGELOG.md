@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A comment above a SQL statement no longer hides it.** SM048 (`TRUNCATE`),
+  SM049 (`BEGIN`/`COMMIT`/`ROLLBACK`), SM050 (`DROP DATABASE`/`SCHEMA`) and
+  SM038's data check matched the start of each statement, so
+  `"-- cleanup\nTRUNCATE t"` or `"/* old */ DROP SCHEMA s"` passed. Leading
+  `--` and `/* */` comments are now skipped before matching.
+
 ## [0.8.1] - 2026-12-01
 
 ### Added

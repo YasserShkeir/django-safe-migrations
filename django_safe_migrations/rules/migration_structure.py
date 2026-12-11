@@ -10,6 +10,7 @@ from django.db import migrations
 
 from django_safe_migrations.rules.base import BaseRule, Issue, Severity
 from django_safe_migrations.rules.run_sql import (  # noqa: F401
+    _runsql_statement_starts,
     _runsql_statements,
     _split_sql_statements,
 )
@@ -58,7 +59,7 @@ def _is_data_op(operation: object) -> bool:
     if isinstance(operation, migrations.RunPython):
         return True
     if isinstance(operation, migrations.RunSQL):
-        for statement in _runsql_statements(operation):
+        for statement in _runsql_statement_starts(operation):
             if _DML_RE.match(statement):
                 return True
     return False

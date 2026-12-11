@@ -627,6 +627,15 @@ SM048_CASES = [
         "ignores_truncate_in_comment",
         migrations.RunSQL("-- we will TRUNCATE later\nSELECT 1"),
     ),
+    # Regression: a comment above the statement hid the keyword.
+    fires(
+        "flags_truncate_after_line_comment",
+        migrations.RunSQL("-- remove legacy rows\nTRUNCATE legacy CASCADE;"),
+    ),
+    fires(
+        "flags_truncate_after_block_comment",
+        migrations.RunSQL("SELECT 1; /* cleanup */\n  TRUNCATE legacy"),
+    ),
 ]
 
 
@@ -639,6 +648,14 @@ def test_sm048(operation, expected, contains, ctx):
 SM050_CASES = [
     fires("flags_drop_database", migrations.RunSQL("DROP DATABASE production")),
     fires("flags_drop_schema", migrations.RunSQL("DROP SCHEMA legacy CASCADE")),
+    fires(
+        "flags_drop_schema_after_comments",
+        migrations.RunSQL("/* cleanup */ -- old schema\nDROP SCHEMA legacy CASCADE;"),
+    ),
+    silent(
+        "ignores_drop_schema_inside_comment",
+        migrations.RunSQL("/* DROP SCHEMA legacy */ SELECT 1"),
+    ),
     silent(
         "ignores_drop_table",
         migrations.RunSQL("DROP TABLE temp", reverse_sql=migrations.RunSQL.noop),
@@ -670,6 +687,10 @@ SM049_CASES = [
     ),
     fires(
         "flags_begin_in_atomic", migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT")
+    ),
+    fires(
+        "flags_commit_after_leading_comment",
+        migrations.RunSQL("-- end the transaction first\nCOMMIT; VACUUM t"),
     ),
     silent(
         "ignores_case_end",
