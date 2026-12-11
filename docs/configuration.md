@@ -640,8 +640,9 @@ python manage.py check_migrations --diff develop
 ```
 
 `--diff` compares against your **working tree**, so it also includes uncommitted
-migration edits and new migration files that are not yet added to git (files
-ignored by `.gitignore` are left out).
+migration edits and new migration files that are not yet added to git. Untracked
+files ignored by `.gitignore`, or under a `site-packages` or `dist-packages`
+directory (a virtualenv inside the repository), are left out.
 
 ### `--since-commit`
 

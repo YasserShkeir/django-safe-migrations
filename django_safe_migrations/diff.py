@@ -23,6 +23,10 @@ logger = logging.getLogger("django_safe_migrations")
 # ``git diff`` arguments that list added, copied, modified and renamed files.
 _DIFF_NAMES = ["diff", "--name-only", "--diff-filter=ACMR"]
 
+# Directories of installed packages. A virtualenv inside the repository is often
+# untracked without being ignored, and its apps' migrations are not the project's.
+_INSTALLED_PACKAGE_DIRS = frozenset({"site-packages", "dist-packages"})
+
 
 class DiffError(Exception):
     """Raised when git diff fails (e.g. invalid branch/ref)."""
@@ -100,7 +104,8 @@ def get_changed_migration_files(base_ref: str = "main") -> list[str]:
     ``migrations/`` directory that have been added or modified relative to
     *base_ref*, including uncommitted working-tree changes, plus the untracked
     ones (``git diff`` lists tracked files only, and a migration that
-    ``makemigrations`` just wrote is untracked until it is added).
+    ``makemigrations`` just wrote is untracked until it is added). Untracked
+    files under a ``site-packages`` or ``dist-packages`` directory are skipped.
 
     Args:
         base_ref: Git ref to diff against (branch, tag, or commit).
@@ -114,10 +119,15 @@ def get_changed_migration_files(base_ref: str = "main") -> list[str]:
     _reject_option_ref(base_ref)
     git_root = _find_git_root()
     changed = _git_migration_files([*_DIFF_NAMES, base_ref], git_root)
-    changed += _git_migration_files(
+    untracked = _git_migration_files(
         ["ls-files", "--others", "--exclude-standard", "--", "*/migrations/*.py"],
         git_root,
     )
+    changed += [
+        path
+        for path in untracked
+        if _INSTALLED_PACKAGE_DIRS.isdisjoint(Path(path).relative_to(git_root).parts)
+    ]
     logger.debug("Found %d changed migration file(s) since %s", len(changed), base_ref)
     return changed
 

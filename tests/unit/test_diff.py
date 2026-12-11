@@ -115,6 +115,21 @@ def test_diff_against_a_custom_ref(repo):
     ]
 
 
+@pytest.mark.parametrize("packages", ["site-packages", "dist-packages"])
+def test_diff_skips_untracked_installed_packages(repo, packages):
+    """An untracked virtualenv in the repository is not the project (regression).
+
+    git ls-files --others listed its apps' migrations, and --diff analysed them.
+    """
+    _write(repo, f"venv/lib/python3.12/{packages}/thirdapp/migrations/0002_x.py")
+    _write(repo, f"{packages}/otherapp/migrations/0001_initial.py")
+    _write(repo, "myapp/migrations/0002_new.py")
+
+    assert get_changed_migration_files("main") == [
+        str(repo / "myapp/migrations/0002_new.py")
+    ]
+
+
 def test_since_commit_ignores_the_working_tree(repo):
     base = _git(repo, "rev-parse", "HEAD")
     _write(repo, "myapp/migrations/0002_add_field.py")
