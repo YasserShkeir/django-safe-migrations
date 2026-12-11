@@ -297,10 +297,8 @@ class Command(BaseCommand):
         for app_label in options["app_labels"]:
             try:
                 apps.get_app_config(app_label)
-            except LookupError:
-                raise CommandError(
-                    f"App '{app_label}' could not be found. Is it in INSTALLED_APPS?"
-                ) from None
+            except LookupError as exc:
+                raise CommandError(str(exc)) from None
 
         # Handle --watch mode
         if options.get("watch"):

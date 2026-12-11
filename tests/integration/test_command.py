@@ -443,10 +443,21 @@ def test_django_app_named_on_the_command_line_is_checked(config, reported):
         assert result.json()["total"] == 0
 
 
-def test_unknown_app_label_is_an_error():
+@pytest.mark.parametrize(
+    "label,message",
+    [
+        ("testap", r"^No installed app with label 'testap'\.$"),
+        # Django's message names the label when given the module path.
+        (
+            "tests.test_project.testapp",
+            r"with label 'tests\.test_project\.testapp'\. Did you mean 'testapp'\?",
+        ),
+    ],
+)
+def test_unknown_app_label_is_an_error(label, message):
     """Regression: a mistyped label reported no issues and exited 0."""
-    with pytest.raises(CommandError, match="App 'testap' could not be found"):
-        run("testap")
+    with pytest.raises(CommandError, match=message):
+        run(label)
 
 
 @pytest.mark.parametrize(

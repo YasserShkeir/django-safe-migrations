@@ -44,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named on the command line (`check_migrations sites`) is checked, as before.
 - **An app label that is not installed is an error.** `check_migrations
   testap` (a typo) reported "No migration issues found!" and exited 0; it now
-  raises `CommandError` ("App 'testap' could not be found"), exit code 1.
+  raises `CommandError` with Django's message ("No installed app with label
+  'testap'.", which suggests the label when given the app's module path), exit
+  code 1.
 - **Operations on a table created earlier in the same migration no longer
   fail the check.** For two models with a circular foreign key,
   `makemigrations` writes `CreateModel`s followed by `AddField`, `AddIndex` and
