@@ -350,111 +350,83 @@ class TestAnalyzeAll:
 class TestAnalyzeNewMigrations:
     """Tests for MigrationAnalyzer.analyze_new_migrations."""
 
-    def _make_mock_loader(self, disk_migrations):
-        """Create a mock MigrationLoader with given disk_migrations."""
+    def _make_mock_loader(self, disk_migrations, applied=()):
+        """Create a mock MigrationLoader with the given disk and applied keys."""
         from unittest.mock import MagicMock
 
         loader = MagicMock()
         loader.disk_migrations = disk_migrations
+        loader.applied_migrations = dict.fromkeys(applied)
         return loader
+
+    def _new_issues(self, disk, applied=(), **kwargs):
+        from unittest.mock import patch
+
+        with patch(
+            "django.db.migrations.loader.MigrationLoader",
+            return_value=self._make_mock_loader(disk, applied),
+        ):
+            return MigrationAnalyzer(db_vendor="postgresql").analyze_new_migrations(
+                **kwargs
+            )
 
     def test_analyze_new_migrations_with_app_filter(self, mock_migration_factory):
         """Test analyze_new_migrations filters by app_label."""
-        from unittest.mock import MagicMock, patch
-
-        mig_testapp = mock_migration_factory(
-            [migrations.RemoveField(model_name="user", name="old_field")],
-            app_label="testapp",
-            name="0001_initial",
-        )
-        mig_other = mock_migration_factory(
-            [migrations.RemoveField(model_name="user", name="old_field")],
-            app_label="otherapp",
-            name="0001_initial",
-        )
-
         disk = {
-            ("testapp", "0001_initial"): mig_testapp,
-            ("otherapp", "0001_initial"): mig_other,
+            (app, "0001_initial"): mock_migration_factory(
+                [migrations.RemoveField(model_name="user", name="old_field")],
+                app_label=app,
+                name="0001_initial",
+            )
+            for app in ("testapp", "otherapp")
         }
-        mock_loader = self._make_mock_loader(disk)
-        mock_loader.get_migration.side_effect = lambda app, name: disk[(app, name)]
-
-        mock_recorder = MagicMock()
-        mock_recorder.applied_migrations.return_value = set()
-
-        with (
-            patch(
-                "django.db.migrations.loader.MigrationLoader",
-                return_value=mock_loader,
-            ),
-            patch(
-                "django.db.migrations.recorder.MigrationRecorder",
-                return_value=mock_recorder,
-            ),
-        ):
-            analyzer = MigrationAnalyzer(db_vendor="postgresql")
-            issues = analyzer.analyze_new_migrations(app_label="testapp")
-            for issue in issues:
-                assert issue.app_label == "testapp"
-            assert len(issues) > 0
+        issues = self._new_issues(disk, app_label="testapp")
+        assert issues
+        assert {issue.app_label for issue in issues} == {"testapp"}
 
     def test_analyze_new_migrations_nonexistent_app(self):
         """Test analyze_new_migrations with non-existent app returns empty."""
-        from unittest.mock import MagicMock, patch
-
-        mock_loader = self._make_mock_loader({("testapp", "0001_initial"): None})
-        mock_recorder = MagicMock()
-        mock_recorder.applied_migrations.return_value = set()
-
-        with (
-            patch(
-                "django.db.migrations.loader.MigrationLoader",
-                return_value=mock_loader,
-            ),
-            patch(
-                "django.db.migrations.recorder.MigrationRecorder",
-                return_value=mock_recorder,
-            ),
-        ):
-            analyzer = MigrationAnalyzer(db_vendor="postgresql")
-            issues = analyzer.analyze_new_migrations(app_label="nonexistent_app_xyz")
-            assert issues == []
+        disk = {("testapp", "0001_initial"): None}
+        assert self._new_issues(disk, app_label="nonexistent_app_xyz") == []
 
     def test_analyze_new_migrations_skips_applied(self, mock_migration_factory):
         """Test that already-applied migrations are skipped."""
-        from unittest.mock import MagicMock, patch
+        key = ("testapp", "0001_initial")
+        disk = {
+            key: mock_migration_factory(
+                [migrations.RemoveField(model_name="user", name="old_field")],
+                app_label="testapp",
+                name="0001_initial",
+            )
+        }
+        assert self._new_issues(disk, applied=[key]) == []
 
-        mig = mock_migration_factory(
-            [migrations.RemoveField(model_name="user", name="old_field")],
-            app_label="testapp",
-            name="0001_initial",
-        )
-        disk = {("testapp", "0001_initial"): mig}
-        mock_loader = self._make_mock_loader(disk)
+    def test_squash_of_applied_migrations_is_not_new(self, mock_migration_factory):
+        """A squash of applied migrations is not new (regression).
 
-        mock_recorder = MagicMock()
-        # Mark the migration as already applied
-        mock_recorder.applied_migrations.return_value = {("testapp", "0001_initial")}
+        Django counts it applied once every migration it replaces is, but the
+        recorder has no row for it until the next migrate, and --new-only
+        reported it.
+        """
+        from unittest.mock import patch
 
-        with (
-            patch(
-                "django.db.migrations.loader.MigrationLoader",
-                return_value=mock_loader,
-            ),
-            patch(
-                "django.db.migrations.recorder.MigrationRecorder",
-                return_value=mock_recorder,
-            ),
+        squash = ("testapp", "0002_squashed_0003")
+        replaced = [("testapp", "0002_a"), ("testapp", "0003_b")]
+        disk = {
+            squash: mock_migration_factory(
+                [migrations.AddField("user", "email", models.CharField(max_length=9))],
+                app_label="testapp",
+                name=squash[1],
+            )
+        }
+        with patch(
+            "django.db.migrations.recorder.MigrationRecorder.applied_migrations",
+            return_value=dict.fromkeys(replaced),
         ):
-            analyzer = MigrationAnalyzer(db_vendor="postgresql")
-            issues = analyzer.analyze_new_migrations()
-            assert issues == []
+            assert self._new_issues(disk, applied=[*replaced, squash]) == []
 
     def test_analyze_new_migrations_excludes_apps(self, mock_migration_factory):
         """Test that analyze_new_migrations honors the exclude_apps list."""
-        from unittest.mock import MagicMock, patch
-
         unsafe = [
             migrations.AddField(
                 model_name="user",
@@ -463,33 +435,13 @@ class TestAnalyzeNewMigrations:
             )
         ]
         disk = {
-            ("testapp", "0001_initial"): mock_migration_factory(
-                unsafe, app_label="testapp", name="0001_initial"
-            ),
-            ("admin", "0001_initial"): mock_migration_factory(
-                unsafe, app_label="admin", name="0001_initial"
-            ),
+            (app, "0001_initial"): mock_migration_factory(
+                unsafe, app_label=app, name="0001_initial"
+            )
+            for app in ("testapp", "admin")
         }
-        mock_loader = self._make_mock_loader(disk)
-        mock_recorder = MagicMock()
-        mock_recorder.applied_migrations.return_value = set()
-
-        with (
-            patch(
-                "django.db.migrations.loader.MigrationLoader",
-                return_value=mock_loader,
-            ),
-            patch(
-                "django.db.migrations.recorder.MigrationRecorder",
-                return_value=mock_recorder,
-            ),
-        ):
-            analyzer = MigrationAnalyzer(db_vendor="postgresql")
-            issues = analyzer.analyze_new_migrations(exclude_apps=["admin"])
-
-        analyzed_apps = {issue.app_label for issue in issues}
-        assert "admin" not in analyzed_apps
-        assert "testapp" in analyzed_apps
+        issues = self._new_issues(disk, exclude_apps=["admin"])
+        assert {issue.app_label for issue in issues} == {"testapp"}
 
 
 class TestSeparateDatabaseAndState:
@@ -662,19 +614,11 @@ class TestSquashedMigrations:
         mock_loader = MagicMock()
         mock_loader.disk_migrations = disk
         mock_loader.graph.nodes = {("testapp", "0002_squashed"): squash_mig}
+        mock_loader.applied_migrations = {}
 
-        mock_recorder = MagicMock()
-        mock_recorder.applied_migrations.return_value = set()
-
-        with (
-            patch(
-                "django.db.migrations.loader.MigrationLoader",
-                return_value=mock_loader,
-            ),
-            patch(
-                "django.db.migrations.recorder.MigrationRecorder",
-                return_value=mock_recorder,
-            ),
+        with patch(
+            "django.db.migrations.loader.MigrationLoader",
+            return_value=mock_loader,
         ):
             analyzer = MigrationAnalyzer(db_vendor="postgresql")
             # Should NOT raise KeyError

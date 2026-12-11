@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--new-only` reads applied migrations the way Django does.** It read the
+  `django_migrations` rows directly, so a squashed migration whose replaced
+  migrations were all applied counted as new (Django records the squash only
+  at the next `migrate`), and its old operations were reported again. It now
+  uses the migration loader's applied set, as the `BLOCK_UNSAFE` check does.
 - **Django's own apps are recognised by package, and
   `--include-django-apps` includes them.** Only six labels (admin, auth,
   contenttypes, sessions, messages, staticfiles) were excluded, so with

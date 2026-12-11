@@ -746,15 +746,15 @@ class MigrationAnalyzer:
         """
         from django.db import connection
         from django.db.migrations.loader import MigrationLoader
-        from django.db.migrations.recorder import MigrationRecorder
 
         if exclude_apps is None:
             exclude_apps = get_excluded_apps()
 
         issues: list[Issue] = []
         loader = MigrationLoader(connection)
-        recorder = MigrationRecorder(connection)
-        applied = recorder.applied_migrations()
+        # The loader's view, unlike the recorder's rows, counts a squashed
+        # migration as applied once every migration it replaces is.
+        applied = loader.applied_migrations
 
         unapplied_count = 0
         for key in loader.disk_migrations.keys():
