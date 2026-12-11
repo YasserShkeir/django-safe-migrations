@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SM017 no longer flags `AddConstraintNotValid`.** The
+  `django.contrib.postgres` operation adds the constraint `NOT VALID`, the
+  pattern SM017 recommends, but was reported as validating every row.
 - **SM004 flags `AlterField` changes that rewrite or validate the table within
   one field type.** A `DecimalField` whose `decimal_places` changes or whose
   `max_digits` decreases (PostgreSQL rewrites the column, and the migration

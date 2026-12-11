@@ -132,6 +132,18 @@ def test_sm015(operation, expected, contains, ctx):
     assert_case(AlterUniqueTogetherRule, operation, expected, contains, ctx)
 
 
+class AddConstraintNotValid(migrations.AddConstraint):
+    """Stand-in for django.contrib.postgres's operation (it needs psycopg)."""
+
+
+def _real_add_constraint_not_valid():
+    operations = pytest.importorskip("django.contrib.postgres.operations")
+    return operations.AddConstraintNotValid(
+        model_name="order",
+        constraint=get_check_constraint(check=models.Q(amount__gte=0), name="pos"),
+    )
+
+
 SM017_CASES = [
     fires(
         "detects_check_constraint",
@@ -162,6 +174,19 @@ SM017_CASES = [
             name="amount",
             field=models.DecimalField(max_digits=10, decimal_places=2),
         ),
+    ),
+    # Regression: the NOT VALID operation (the safe pattern) was reported as
+    # validating every row.
+    silent(
+        "ignores_add_constraint_not_valid",
+        AddConstraintNotValid(
+            model_name="order",
+            constraint=get_check_constraint(check=models.Q(amount__gte=0), name="pos"),
+        ),
+    ),
+    silent(
+        "ignores_contrib_postgres_add_constraint_not_valid",
+        _real_add_constraint_not_valid,
     ),
 ]
 

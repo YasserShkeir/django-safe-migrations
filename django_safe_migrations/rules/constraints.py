@@ -249,6 +249,14 @@ class AddCheckConstraintRule(BaseRule):
         if not isinstance(operation, migrations.AddConstraint):
             return None
 
+        # django.contrib.postgres's AddConstraintNotValid adds the constraint
+        # NOT VALID, which skips the scan. Matched by class name, as importing
+        # django.contrib.postgres needs psycopg.
+        if any(
+            cls.__name__ == "AddConstraintNotValid" for cls in type(operation).__mro__
+        ):
+            return None
+
         constraint = getattr(operation, "constraint", None)
         if constraint is None:
             return None

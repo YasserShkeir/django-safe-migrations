@@ -879,6 +879,10 @@ Adding a check constraint requires PostgreSQL to validate ALL existing rows agai
 
 ### Safe pattern
 
+`AddConstraintNotValid` from `django.contrib.postgres.operations` adds the
+constraint `NOT VALID` and is not flagged; run `ValidateConstraint` in a later
+migration. With `RunSQL`:
+
 ```python
 # SAFE: Add as NOT VALID first, then validate
 
