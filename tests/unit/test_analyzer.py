@@ -684,6 +684,39 @@ class TestMissingMergeMigration:
         assert "0004_leaf_a, 0004_leaf_b" in issue.message
         assert "makemigrations --merge shop" in issue.message
 
+    def test_sm027_points_at_a_leaf_file(self):
+        """SM027 names a leaf migration's file (regression).
+
+        It had none, so its SARIF result had no location and GitHub code
+        scanning did not show it.
+        """
+        import io
+        import json
+
+        from django.db.migrations.loader import MigrationLoader
+
+        from django_safe_migrations.reporters.sarif import SarifReporter
+        from django_safe_migrations.utils import get_migration_file_path
+
+        leaf = MigrationLoader(None, ignore_no_migrations=True).disk_migrations[
+            ("safeapp", "0001_initial")
+        ]
+        loader = self._loader(["0004_leaf_b", "0004_leaf_a"])
+        loader.disk_migrations = {("shop", "0004_leaf_a"): leaf}
+        (issue,) = [
+            i
+            for i in MigrationAnalyzer(db_vendor="postgresql").analyze_app(
+                "shop", loader=loader
+            )
+            if i.rule_id == "SM027"
+        ]
+        assert issue.file_path == get_migration_file_path(leaf)
+
+        out = io.StringIO()
+        SarifReporter(stream=out).report([issue])
+        (result,) = json.loads(out.getvalue())["runs"][0]["results"]
+        assert result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+
     def test_one_leaf_reports_nothing(self):
         analyzer = MigrationAnalyzer(db_vendor="postgresql")
         assert analyzer.analyze_app("shop", loader=self._loader(["0004_x"])) == []

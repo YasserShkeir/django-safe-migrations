@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Reports locate `RV0xx` and SM027 findings.** `--check-reverse` issues had
+  no line number (GitLab Code Quality showed line 1, GitHub annotations and
+  SARIF no line); they now point at the operation. SM027 had no file, so its
+  SARIF result had no location and GitHub code scanning did not show it; it
+  now names the first leaf migration's file.
 - **`--diff` includes untracked migrations.** `git diff` lists tracked files
   only, so a migration that `makemigrations` had just written, before
   `git add`, was skipped and the run passed. Untracked migration files (not

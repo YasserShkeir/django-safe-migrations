@@ -674,6 +674,10 @@ class MigrationAnalyzer:
         issue.severity = get_rule_severity_for_app(
             issue.rule_id, issue.severity, app_label
         )
+        # Point at a leaf's file: code scanning shows no result without one.
+        leaf = loader.disk_migrations.get((app_label, min(leaves)))
+        if leaf is not None:
+            issue.file_path = get_migration_file_path(leaf)
         return [issue]
 
     def analyze_all(

@@ -136,6 +136,25 @@ class TestAnalyzerIntegration:
         issues = MigrationAnalyzer(check_reverse=True).analyze_app("testapp")
         assert any(i.rule_id.startswith("RV") for i in issues)
 
+    def test_rv_issues_point_at_the_operation_line(self):
+        """Regression: RV issues had no line, so GitLab showed line 1."""
+        from django.db.migrations.loader import MigrationLoader
+
+        from django_safe_migrations.analyzer import MigrationAnalyzer
+        from django_safe_migrations.utils import get_operation_line_number
+
+        loader = MigrationLoader(None, ignore_no_migrations=True)
+        issues = MigrationAnalyzer(check_reverse=True).analyze_app(
+            "testapp", loader=loader
+        )
+        rv = [i for i in issues if i.rule_id.startswith("RV")]
+        assert rv
+        for issue in rv:
+            migration = loader.disk_migrations[("testapp", issue.migration_name)]
+            expected = get_operation_line_number(migration, issue.operation_index)
+            assert expected is not None
+            assert issue.line_number == expected
+
 
 def _rv_ids(config):
     """RV rule IDs reported for testapp under ``SAFE_MIGRATIONS=config``."""
