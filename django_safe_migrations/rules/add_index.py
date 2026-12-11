@@ -269,11 +269,17 @@ class ConcurrentInAtomicMigrationRule(BaseRule):
     )
 
     # RunSQL statements PostgreSQL refuses inside a transaction block, matched
-    # from the statement's first keyword.
+    # from the statement's first keyword. CONCURRENTLY counts only where the
+    # grammar puts it: after CREATE [UNIQUE] INDEX, DROP INDEX or REINDEX's
+    # object kind, or as a REINDEX option not set to false
+    # (REINDEX [ ( option [, ...] ) ] kind [ CONCURRENTLY ] name).
     CONCURRENT_SQL = re.compile(
         r"(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\b"
-        r"|REINDEX\b.*\bCONCURRENTLY\b",
-        re.IGNORECASE | re.DOTALL,
+        r"|REINDEX\s*(?:"
+        r"\([^)]*\bCONCURRENTLY\b(?!\s*(?:FALSE|OFF|0)\b)[^)]*\)"
+        r"|(?:\([^)]*\)\s*)?(?:INDEX|TABLE|SCHEMA|DATABASE|SYSTEM)\s+CONCURRENTLY\b"
+        r")",
+        re.IGNORECASE,
     )
 
     def check(

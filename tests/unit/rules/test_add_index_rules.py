@@ -142,6 +142,35 @@ SM018_CASES = [
         "flags_runsql_reindex_concurrently",
         migrations.RunSQL("REINDEX (VERBOSE) INDEX CONCURRENTLY user_email_idx"),
     ),
+    fires(
+        "flags_runsql_reindex_concurrently_option",
+        migrations.RunSQL("REINDEX (CONCURRENTLY) TABLE x"),
+    ),
+    fires(
+        "flags_runsql_reindex_concurrently_option_true",
+        migrations.RunSQL("REINDEX (VERBOSE, CONCURRENTLY ON) INDEX x"),
+    ),
+    fires(
+        "flags_runsql_reindex_table_concurrently_after_options",
+        migrations.RunSQL("REINDEX (VERBOSE) TABLE CONCURRENTLY x"),
+    ),
+    fires(
+        "flags_runsql_reindex_database_concurrently_without_name",
+        migrations.RunSQL("reindex database concurrently"),
+    ),
+    silent(
+        "ignores_runsql_reindex_of_table_named_concurrently_tbl",
+        migrations.RunSQL("REINDEX TABLE concurrently_tbl"),
+    ),
+    # Regressions: CONCURRENTLY outside the place the grammar gives it.
+    silent(
+        "ignores_concurrently_in_trailing_comment",
+        migrations.RunSQL("REINDEX INDEX foo -- cannot use CONCURRENTLY here"),
+    ),
+    silent(
+        "ignores_concurrently_option_set_false",
+        migrations.RunSQL("REINDEX (CONCURRENTLY false) TABLE x"),
+    ),
     silent(
         "allows_runsql_concurrently_in_non_atomic_migration",
         migrations.RunSQL("CREATE INDEX CONCURRENTLY i ON t (c)"),
