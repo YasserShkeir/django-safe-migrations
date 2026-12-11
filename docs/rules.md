@@ -10,6 +10,20 @@ Django Safe Migrations includes rules to detect common unsafe migration patterns
 | **WARNING** | May cause issues depending on your deployment strategy     |
 | **INFO**    | Best practice recommendation                               |
 
+## Tables created in the same migration
+
+An operation on a model that the same migration created earlier (for example
+the `AddField`, `AddIndex` and `AddConstraint` that `makemigrations` writes
+after two `CreateModel`s with a circular foreign key) runs on a new, empty
+table. The rules about existing rows or about locking a table in use are
+skipped for it: SM001, SM004, SM005, SM009, SM010, SM011, SM013, SM017, SM020,
+SM021, SM022, SM030, SM033, SM040, SM041 and SM056, and SM054 does not count
+it. The other rules still apply.
+
+The table stops counting as new once a `RunPython` or `RunSQL` runs (either may
+insert rows), or once the model is deleted or renamed. A table created by an
+earlier migration is never treated as new.
+
 ______________________________________________________________________
 
 ## SM001: NOT NULL Without Default
@@ -281,6 +295,12 @@ Changing column types often requires:
 3. Blocking all reads and writes
 
 Even seemingly safe changes (like `Integer` → `BigInteger`) can trigger full table rewrites.
+
+When the field's previous definition is known, SM004 also flags a
+`DecimalField` whose `decimal_places` changes or whose `max_digits` decreases
+(a rewrite that also fails on values that no longer fit), and a `ForeignKey`
+whose `db_constraint` goes from `False` to `True` (adding the constraint
+validates every existing row).
 
 ### Safe pattern
 
@@ -873,6 +893,10 @@ Adding a check constraint requires PostgreSQL to validate ALL existing rows agai
 
 ### Safe pattern
 
+`AddConstraintNotValid` from `django.contrib.postgres.operations` adds the
+constraint `NOT VALID` and is not flagged; run `ValidateConstraint` in a later
+migration. With `RunSQL`:
+
 ```python
 # SAFE: Add as NOT VALID first, then validate
 
@@ -910,8 +934,9 @@ ______________________________________________________________________
 
 ### What it detects
 
-Using `AddIndexConcurrently` or `RemoveIndexConcurrently` in a migration without
-`atomic = False`:
+Using `AddIndexConcurrently` or `RemoveIndexConcurrently`, or a `RunSQL` that
+runs `CREATE [UNIQUE] INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` or
+`REINDEX ... CONCURRENTLY`, in a migration without `atomic = False`:
 
 ```python
 # ERROR

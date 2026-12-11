@@ -181,7 +181,11 @@ SAFE_MIGRATIONS = {
 
 ### `EXCLUDED_APPS`
 
-List of Django app labels to skip when checking migrations:
+List of Django app labels to skip when checking migrations. Django's own
+`django.contrib.*` apps are skipped too, listed or not: by `check_migrations`
+(unless you pass `--include-django-apps` or name the app on the command line),
+by the `BLOCK_UNSAFE` check, and by `MigrationAnalyzer.analyze_all()` and
+`analyze_new_migrations()` when they get no `exclude_apps`:
 
 ```python
 SAFE_MIGRATIONS = {
@@ -305,24 +309,24 @@ SAFE_MIGRATIONS = {
 }
 ```
 
-**Priority order** (highest to lowest):
+**How app and global settings combine.** For a migration in an app, a rule
+runs only if every setting lets it: the app's `DISABLED_RULES`,
+`DISABLED_CATEGORIES` and `ENABLED_CATEGORIES`, and the global
+`ENABLED_RULES`, `DISABLED_RULES`, `DISABLED_CATEGORIES` and
+`ENABLED_CATEGORIES`. App settings can only switch more rules off for that
+app; they cannot switch back on a rule the global settings switch off. An empty
+app `ENABLED_CATEGORIES` adds no filtering, so the global one still applies.
+`RULE_SEVERITY` is the exception: an app's value replaces the global one for
+that app.
 
-1. App-specific `DISABLED_RULES`
-2. App-specific `DISABLED_CATEGORIES` / `ENABLED_CATEGORIES`
-3. Global `DISABLED_RULES`
-4. Global `DISABLED_CATEGORIES` / `ENABLED_CATEGORIES`
-
-This means you can have strict global rules but relax them for specific apps:
+So put a restriction that only some apps need under those apps, not globally:
 
 ```python
 SAFE_MIGRATIONS = {
-    # Global: enable strict mode
-    "ENABLED_CATEGORIES": ["high-risk"],
-
     "APP_RULES": {
-        # But for legacy_app, allow everything
+        # Only the high-risk rules for this app; every rule for the others
         "legacy_app": {
-            "ENABLED_CATEGORIES": [],  # Empty = no category filtering
+            "ENABLED_CATEGORIES": ["high-risk"],
         },
     },
 }
@@ -616,11 +620,18 @@ python manage.py check_migrations --exclude-apps legacy_app other_app
 
 ### `--include-django-apps`
 
-By default, Django's built-in apps (auth, admin, etc.) are excluded. Include them with:
+By default, `check_migrations` leaves out every installed Django app
+(`django.contrib.*`: auth, admin, sites, ...). Include them with the flag
+below. It also overrides their listing in `EXCLUDED_APPS` (whose default names
+them), but not `--exclude-apps`. It changes only this command: the
+`BLOCK_UNSAFE` check always skips Django's apps.
 
 ```bash
 python manage.py check_migrations --include-django-apps
 ```
+
+An app named on the command line, such as `check_migrations sites`, is checked
+even without the flag, unless `EXCLUDED_APPS` or `--exclude-apps` lists it.
 
 ### `--diff`
 
@@ -635,7 +646,9 @@ python manage.py check_migrations --diff develop
 ```
 
 `--diff` compares against your **working tree**, so it also includes uncommitted
-migration edits.
+migration edits and new migration files that are not yet added to git. Untracked
+files ignored by `.gitignore`, or under a `site-packages` or `dist-packages`
+directory (a virtualenv inside the repository), are left out.
 
 ### `--since-commit`
 

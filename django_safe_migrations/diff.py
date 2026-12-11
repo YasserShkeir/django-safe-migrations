@@ -20,6 +20,13 @@ from django.apps import apps as django_apps
 
 logger = logging.getLogger("django_safe_migrations")
 
+# ``git diff`` arguments that list added, copied, modified and renamed files.
+_DIFF_NAMES = ["diff", "--name-only", "--diff-filter=ACMR"]
+
+# Directories of installed packages. A virtualenv inside the repository is often
+# untracked without being ignored, and its apps' migrations are not the project's.
+_INSTALLED_PACKAGE_DIRS = frozenset({"site-packages", "dist-packages"})
+
 
 class DiffError(Exception):
     """Raised when git diff fails (e.g. invalid branch/ref)."""
@@ -27,40 +34,32 @@ class DiffError(Exception):
     pass
 
 
-def _run_git_diff_names(diff_args: list[str]) -> list[str]:
-    """Run ``git diff --name-only`` with *diff_args* and return migration files.
+def _git_migration_files(git_args: list[str], git_root: str) -> list[str]:
+    """Run a ``git`` command that lists paths and return the migration files.
 
-    Shared plumbing for working-tree diffs (``--diff``) and committed-range
-    diffs (``--since-commit``). Filters the output to Python files under any
-    ``migrations/`` directory that still exist on disk.
+    Keeps Python files under any ``migrations/`` directory that exist on disk.
 
     Args:
-        diff_args: Extra arguments passed to ``git diff`` after the standard
-            ``--name-only --diff-filter=ACMR`` (e.g. ``["main"]`` or
-            ``["abc123..HEAD"]``).
+        git_args: The ``git`` subcommand and its arguments.
+        git_root: The repository root; the command runs there, and the paths it
+            prints are relative to it.
 
     Returns:
-        List of absolute paths to changed migration files.
+        List of absolute paths to migration files.
 
     Raises:
-        DiffError: If an arg looks like a git option, or git fails / is absent.
+        DiffError: If git fails or is absent.
     """
-    # Reject args that could be interpreted as git options (argument injection,
-    # e.g. ``--output=<file>`` which would make git write to an arbitrary path).
-    # A leading dash is never valid in a branch/tag/commit or a ``A..B`` range.
-    for arg in diff_args:
-        if arg.startswith("-"):
-            raise DiffError(f"Invalid git ref '{arg}': refs may not start with '-'.")
     try:
         result = subprocess.run(  # nosec B603 B607
-            ["git", "diff", "--name-only", "--diff-filter=ACMR", *diff_args],
+            ["git", *git_args],
             capture_output=True,
             text=True,
             check=True,
-            cwd=_find_git_root(),
+            cwd=git_root,
         )
     except subprocess.CalledProcessError as e:
-        msg = f"Could not run git diff ({' '.join(diff_args)}): {e}"
+        msg = f"Could not run git {' '.join(git_args)}: {e}"
         if e.stderr:
             msg += f"\ngit stderr: {e.stderr.strip()}"
         logger.error(msg)
@@ -70,9 +69,7 @@ def _run_git_diff_names(diff_args: list[str]) -> list[str]:
         logger.error(msg)
         raise DiffError(msg) from e
 
-    git_root = _find_git_root()
     changed: list[str] = []
-
     for line in result.stdout.strip().splitlines():
         line = line.strip()
         if not line:
@@ -86,12 +83,29 @@ def _run_git_diff_names(diff_args: list[str]) -> list[str]:
     return changed
 
 
+def _reject_option_ref(ref: str) -> None:
+    """Raise DiffError if git would read *ref* as an option.
+
+    Guards against argument injection, e.g. ``--output=<file>`` which would
+    make git write to an arbitrary path. A leading dash is never valid in a
+    branch, tag or commit.
+
+    Raises:
+        DiffError: If the ref starts with ``-``.
+    """
+    if ref.startswith("-"):
+        raise DiffError(f"Invalid git ref '{ref}': refs may not start with '-'.")
+
+
 def get_changed_migration_files(base_ref: str = "main") -> list[str]:
     """Get migration files changed since *base_ref* (vs the working tree).
 
     Uses ``git diff --name-only`` to find Python files under any
     ``migrations/`` directory that have been added or modified relative to
-    *base_ref*, including uncommitted working-tree changes.
+    *base_ref*, including uncommitted working-tree changes, plus the untracked
+    ones (``git diff`` lists tracked files only, and a migration that
+    ``makemigrations`` just wrote is untracked until it is added). Untracked
+    files under a ``site-packages`` or ``dist-packages`` directory are skipped.
 
     Args:
         base_ref: Git ref to diff against (branch, tag, or commit).
@@ -102,7 +116,18 @@ def get_changed_migration_files(base_ref: str = "main") -> list[str]:
     Raises:
         DiffError: If the git ref does not exist or git command fails.
     """
-    changed = _run_git_diff_names([base_ref])
+    _reject_option_ref(base_ref)
+    git_root = _find_git_root()
+    changed = _git_migration_files([*_DIFF_NAMES, base_ref], git_root)
+    untracked = _git_migration_files(
+        ["ls-files", "--others", "--exclude-standard", "--", "*/migrations/*.py"],
+        git_root,
+    )
+    changed += [
+        path
+        for path in untracked
+        if _INSTALLED_PACKAGE_DIRS.isdisjoint(Path(path).relative_to(git_root).parts)
+    ]
     logger.debug("Found %d changed migration file(s) since %s", len(changed), base_ref)
     return changed
 
@@ -125,7 +150,10 @@ def get_committed_migration_files(since_commit: str) -> list[str]:
     """
     if not since_commit or not since_commit.strip():
         raise DiffError("--since-commit requires a non-empty commit/ref.")
-    changed = _run_git_diff_names([f"{since_commit}..HEAD"])
+    _reject_option_ref(since_commit)
+    changed = _git_migration_files(
+        [*_DIFF_NAMES, f"{since_commit}..HEAD"], _find_git_root()
+    )
     logger.debug(
         "Found %d migration file(s) committed since %s", len(changed), since_commit
     )

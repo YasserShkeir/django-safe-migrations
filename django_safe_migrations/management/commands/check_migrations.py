@@ -6,12 +6,15 @@ import json
 import sys
 from typing import IO, Any
 
-from django.core.management.base import BaseCommand, CommandParser
+from django.apps import apps
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 
 from django_safe_migrations.analyzer import MigrationAnalyzer
 from django_safe_migrations.conf import (
     get_category_for_rule,
     get_database_vendor,
+    get_django_app_labels,
+    get_excluded_apps,
     get_fail_on_warning,
     get_warnings_as_errors,
     log_config_warnings,
@@ -251,7 +254,6 @@ class Command(BaseCommand):
         Raises:
             CommandError: If the migration cannot be found.
         """
-        from django.core.management.base import CommandError
         from django.db.migrations.loader import MigrationLoader
 
         if loader is None:
@@ -292,6 +294,12 @@ class Command(BaseCommand):
         # Validate configuration and log any warnings
         log_config_warnings()
 
+        for app_label in options["app_labels"]:
+            try:
+                apps.get_app_config(app_label)
+            except LookupError as exc:
+                raise CommandError(str(exc)) from None
+
         # Handle --watch mode
         if options.get("watch"):
             from django_safe_migrations.watch import watch_migrations
@@ -322,22 +330,16 @@ class Command(BaseCommand):
                 if rid.strip()
             )
 
-        # Build exclude list by merging CLI args with settings-level EXCLUDED_APPS
-        from django_safe_migrations.conf import get_excluded_apps
-
-        settings_exclude_apps = get_excluded_apps()
-        exclude_apps = list(set(cli_exclude_apps + settings_exclude_apps))
-
-        if not include_django_apps:
-            django_apps = [
-                "admin",
-                "auth",
-                "contenttypes",
-                "sessions",
-                "messages",
-                "staticfiles",
-            ]
-            exclude_apps = list(set(exclude_apps + django_apps))
+        # Skip the --exclude-apps and EXCLUDED_APPS apps, and Django's own apps
+        # unless the command line names them. --include-django-apps checks all
+        # of Django's apps, even those EXCLUDED_APPS lists (its default does).
+        django_apps = get_django_app_labels()
+        exclude = set(cli_exclude_apps) | set(get_excluded_apps())
+        if include_django_apps:
+            exclude -= django_apps - set(cli_exclude_apps)
+        else:
+            exclude |= django_apps - set(app_labels)
+        exclude_apps = sorted(exclude)
 
         # Handle --classify-phase: report deployment phases and exit.
         if options.get("classify_phase"):
@@ -386,8 +388,6 @@ class Command(BaseCommand):
             )
             sys.exit(2)
         if diff_ref is not None or since_commit is not None:
-            from django.core.management.base import CommandError
-
             from django_safe_migrations.diff import (
                 DiffError,
                 get_changed_apps_and_migrations,

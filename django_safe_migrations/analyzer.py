@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from django_safe_migrations.conf import (
     get_app_config,
+    get_default_excluded_apps,
     get_disabled_rules,
     get_enabled_rules,
-    get_excluded_apps,
     get_rule_severity_for_app,
     is_rule_enabled_for_app,
 )
@@ -34,12 +34,39 @@ from django_safe_migrations.utils import (
     get_migration_file_path,
     get_operation_line_number,
     resolve_field_before_operation,
+    track_new_tables,
+    with_database_operations,
 )
 
 if TYPE_CHECKING:
     from django.db.migrations import Migration
 
 logger = logging.getLogger("django_safe_migrations")
+
+#: Rules about rows already in a table, or about locks held on a table in use
+#: while it is scanned or rewritten. They are skipped for an operation on a
+#: model created earlier in the same migration, while that table is still
+#: empty: no RunPython or RunSQL has run since (see ``track_new_tables``).
+NEW_TABLE_EXEMPT_RULES = frozenset(
+    {
+        "SM001",  # NOT NULL without default: existing rows have no value
+        "SM004",  # column type change: rewrites existing rows under a lock
+        "SM005",  # foreign key: validates existing rows
+        "SM009",  # unique constraint: scans existing rows
+        "SM010",  # index without CONCURRENTLY: blocks writes while built
+        "SM011",  # unique constraint on PostgreSQL: same, plus validation
+        "SM013",  # shorter VARCHAR: rewrites existing rows
+        "SM017",  # check constraint: validates existing rows
+        "SM020",  # NULL to NOT NULL: existing rows may hold NULL
+        "SM021",  # unique=True via AlterField: index build lock
+        "SM022",  # slow callable default: evaluated for the backfill
+        "SM030",  # index removal without CONCURRENTLY: table lock
+        "SM033",  # NOT NULL with a default: rewrites existing rows
+        "SM040",  # unique field with callable default: one value for all rows
+        "SM041",  # stored GeneratedField: computed for every existing row
+        "SM056",  # exclusion constraint: scans existing rows
+    }
+)
 
 
 class MigrationAnalyzer:
@@ -268,41 +295,28 @@ class MigrationAnalyzer:
             len(operations),
         )
 
-        from django.db import migrations as mig_module
+        # Models whose table this migration created and nothing has written to.
+        new_tables: set[str] = set()
 
         for idx, operation in enumerate(operations):
             # Get operation line number for suppression checking
             operation_line = get_operation_line_number(migration, idx)
 
-            self._check_operation(
-                operation=operation,
-                operation_index=idx,
-                operation_line=operation_line,
-                migration=migration,
-                app_label=app_label,
-                migration_name=migration_name,
-                file_path=file_path,
-                suppressions=suppressions,
-                loader=loader,
-                issues=issues,
-            )
-
-            # Recurse into SeparateDatabaseAndState so unsafe database
-            # operations hidden inside the wrapper are still analyzed.
-            if isinstance(operation, mig_module.SeparateDatabaseAndState):
-                for db_op in operation.database_operations or []:
-                    self._check_operation(
-                        operation=db_op,
-                        operation_index=idx,
-                        operation_line=operation_line,
-                        migration=migration,
-                        app_label=app_label,
-                        migration_name=migration_name,
-                        file_path=file_path,
-                        suppressions=suppressions,
-                        loader=loader,
-                        issues=issues,
-                    )
+            for checked_op in with_database_operations(operation):
+                self._check_operation(
+                    operation=checked_op,
+                    operation_index=idx,
+                    operation_line=operation_line,
+                    migration=migration,
+                    app_label=app_label,
+                    migration_name=migration_name,
+                    file_path=file_path,
+                    suppressions=suppressions,
+                    loader=loader,
+                    issues=issues,
+                    new_tables=new_tables,
+                )
+                track_new_tables(checked_op, new_tables)
 
         # Migration-level rules: run once per migration over all operations.
         for rule in self.rules:
@@ -453,15 +467,23 @@ class MigrationAnalyzer:
         suppressions: Any,
         loader: Any,
         issues: list[Issue],
+        new_tables: set[str],
     ) -> None:
         """Run all enabled rules against a single operation.
 
         The old-field state for ``AlterField`` operations is resolved once
         per operation (not once per rule), avoiding a redundant rebuild of
         the migration state for every rule. Matching issues are appended to
-        ``issues`` in place.
+        ``issues`` in place. ``new_tables`` holds the models this migration
+        created and nothing has written to yet; rules in
+        ``NEW_TABLE_EXEMPT_RULES`` skip operations on them.
         """
         from django.db import migrations as mig_module
+
+        model_name = getattr(operation, "model_name", None)
+        on_new_table = bool(new_tables and model_name) and (
+            str(model_name).lower() in new_tables
+        )
 
         # Resolve old field state once per operation (shared by all rules).
         is_alter_field = (
@@ -491,6 +513,9 @@ class MigrationAnalyzer:
 
             # Skip rules that require a newer Django than is installed
             if not rule.applies_to_django():
+                continue
+
+            if on_new_table and rule.rule_id in NEW_TABLE_EXEMPT_RULES:
                 continue
 
             # Inline suppression (migration-scoped or operation-scoped). As in
@@ -644,6 +669,10 @@ class MigrationAnalyzer:
         issue.severity = get_rule_severity_for_app(
             issue.rule_id, issue.severity, app_label
         )
+        # Point at a leaf's file: code scanning shows no result without one.
+        leaf = loader.disk_migrations.get((app_label, min(leaves)))
+        if leaf is not None:
+            issue.file_path = get_migration_file_path(leaf)
         return [issue]
 
     def analyze_all(
@@ -653,9 +682,9 @@ class MigrationAnalyzer:
         """Analyze all migrations in the project.
 
         Args:
-            exclude_apps: List of app labels to exclude (e.g., Django's
-                          built-in apps). If None, uses
-                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings.
+            exclude_apps: List of app labels to exclude. If None, uses
+                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings plus
+                          every installed ``django.contrib`` app.
 
         Returns:
             A list of Issue objects found in all migrations.
@@ -663,7 +692,7 @@ class MigrationAnalyzer:
         from django.db.migrations.loader import MigrationLoader
 
         if exclude_apps is None:
-            exclude_apps = get_excluded_apps()
+            exclude_apps = sorted(get_default_excluded_apps())
 
         issues: list[Issue] = []
         loader = MigrationLoader(None, ignore_no_migrations=True)
@@ -707,24 +736,24 @@ class MigrationAnalyzer:
 
         Args:
             app_label: Optional app label to filter by.
-            exclude_apps: List of app labels to exclude (e.g., Django's
-                          built-in apps). If None, uses
-                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings.
+            exclude_apps: List of app labels to exclude. If None, uses
+                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings plus
+                          every installed ``django.contrib`` app.
 
         Returns:
             A list of Issue objects found in unapplied migrations.
         """
         from django.db import connection
         from django.db.migrations.loader import MigrationLoader
-        from django.db.migrations.recorder import MigrationRecorder
 
         if exclude_apps is None:
-            exclude_apps = get_excluded_apps()
+            exclude_apps = sorted(get_default_excluded_apps())
 
         issues: list[Issue] = []
         loader = MigrationLoader(connection)
-        recorder = MigrationRecorder(connection)
-        applied = recorder.applied_migrations()
+        # The loader's view, unlike the recorder's rows, counts a squashed
+        # migration as applied once every migration it replaces is.
+        applied = loader.applied_migrations
 
         unapplied_count = 0
         for key in loader.disk_migrations.keys():

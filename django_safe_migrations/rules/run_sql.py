@@ -92,6 +92,26 @@ def _runsql_statements(operation: object) -> list[str]:
     return _split_sql_statements(getattr(operation, "sql", ""))
 
 
+# Whitespace, ``--`` line comments and ``/* */`` block comments before a
+# statement's first keyword.
+_LEADING_SQL_COMMENTS = re.compile(r"\A(?:\s|--[^\n]*|/\*.*?\*/)+", re.DOTALL)
+
+
+def _runsql_statement_starts(operation: object) -> list[str]:
+    """Return a ``RunSQL`` operation's statements from their first keyword.
+
+    For checks anchored at the start of a statement (``TRUNCATE``,
+    ``BEGIN``, ...): a comment written above a statement stays attached to it
+    when the SQL is split, and would otherwise hide the keyword.
+    """
+    starts = []
+    for statement in _runsql_statements(operation):
+        statement = _LEADING_SQL_COMMENTS.sub("", statement)
+        if statement:
+            starts.append(statement)
+    return starts
+
+
 class RunSQLWithoutReverseRule(BaseRule):
     """Detect RunSQL without reverse_sql defined.
 
@@ -1002,7 +1022,7 @@ class TruncateInRunSQLRule(BaseRule):
         if not isinstance(operation, migrations.RunSQL):
             return None
 
-        for statement in _runsql_statements(operation):
+        for statement in _runsql_statement_starts(operation):
             if re.match(r"TRUNCATE\b", statement, re.IGNORECASE):
                 return self.create_issue(
                     operation=operation,
@@ -1039,7 +1059,7 @@ class DropDatabaseInRunSQLRule(BaseRule):
         if not isinstance(operation, migrations.RunSQL):
             return None
 
-        for statement in _runsql_statements(operation):
+        for statement in _runsql_statement_starts(operation):
             if re.match(r"DROP\s+(DATABASE|SCHEMA)\b", statement, re.IGNORECASE):
                 return self.create_issue(
                     operation=operation,
@@ -1081,7 +1101,7 @@ class TransactionNestingInRunSQLRule(BaseRule):
         if not getattr(migration, "atomic", True):
             return None
 
-        for statement in _runsql_statements(operation):
+        for statement in _runsql_statement_starts(operation):
             if re.match(
                 r"(BEGIN|START\s+TRANSACTION|COMMIT|ROLLBACK)\b",
                 statement,

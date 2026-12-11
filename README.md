@@ -393,7 +393,9 @@ The analyzer may miss unsafe patterns in:
 
 Some detected issues may be false positives:
 
-- **SM001** on new tables (no existing rows to worry about)
+- **SM001** on a table created by an earlier, not yet deployed migration (no
+  existing rows to worry about; tables created in the same migration are
+  already skipped)
 - **SM010** on small lookup tables (concurrent not needed)
 - **SM020** when you've already backfilled NULL values
 

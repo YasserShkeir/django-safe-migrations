@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Docs: `APP_RULES` is described as it works.** The configuration guide said
+  app settings take priority over global ones, with an example in which an
+  empty app `ENABLED_CATEGORIES` re-enabled every rule for one app. App
+  settings only switch more rules off; the global settings still apply, and
+  the example did nothing. The guide now says so. Behaviour is unchanged.
+- **Reports locate `RV0xx` and SM027 findings.** `--check-reverse` issues had
+  no line number (GitLab Code Quality showed line 1, GitHub annotations and
+  SARIF no line); they now point at the operation. SM027 had no file, so its
+  SARIF result had no location and GitHub code scanning did not show it; it
+  now names the first leaf migration's file.
+- **GitLab fingerprints of `RV0xx` findings change once.** The GitLab Code
+  Quality fingerprint includes the line number, which `RV0xx` findings now
+  carry, so after upgrading GitLab shows each of them as resolved and reported
+  again, once. Other findings keep their fingerprints.
+- **`--diff` includes untracked migrations.** `git diff` lists tracked files
+  only, so a migration that `makemigrations` had just written, before
+  `git add`, was skipped and the run passed. Untracked migration files are now
+  checked too, except those ignored by `.gitignore` or under a `site-packages`
+  or `dist-packages` directory (a virtualenv inside the repository).
+  `--since-commit` is unchanged.
+- **`--new-only` reads applied migrations the way Django does.** It read the
+  `django_migrations` rows directly, so a squashed migration whose replaced
+  migrations were all applied counted as new (Django records the squash only
+  at the next `migrate`), and its old operations were reported again. It now
+  uses the migration loader's applied set, as the `BLOCK_UNSAFE` check does.
+- **Django's own apps are recognised by package, and
+  `--include-django-apps` includes them.** Only six labels (admin, auth,
+  contenttypes, sessions, messages, staticfiles) were excluded, so with
+  `django.contrib.sites` installed a PostgreSQL run failed on Django's own
+  `sites/0002_alter_domain_unique` (SM021), and so did `migrate` under
+  `BLOCK_UNSAFE` on a new database. Every installed `django.contrib.*` app is
+  now excluded from `check_migrations`, the `BLOCK_UNSAFE` check, and
+  `MigrationAnalyzer.analyze_all()` / `analyze_new_migrations()` when they get
+  no `exclude_apps`. The default `EXCLUDED_APPS` also lists the six labels, so
+  `--include-django-apps` changed nothing; it now includes Django's apps even
+  when `EXCLUDED_APPS` names them (`--exclude-apps` still wins). A Django app
+  named on the command line (`check_migrations sites`) is checked, as before.
+- **An app label that is not installed is an error.** `check_migrations
+  testap` (a typo) reported "No migration issues found!" and exited 0; it now
+  raises `CommandError` with Django's message ("No installed app with label
+  'testap'.", which suggests the label when given the app's module path), exit
+  code 1.
+- **Operations on a table created earlier in the same migration no longer
+  fail the check.** For two models with a circular foreign key,
+  `makemigrations` writes `CreateModel`s followed by `AddField`, `AddIndex` and
+  `AddConstraint` in one migration; SM001, SM010 and SM011 reported ERRORs
+  about existing rows and locks on tables that are new and empty. The rules
+  about existing rows or locks on a table in use (SM001, SM004, SM005, SM009,
+  SM010, SM011, SM013, SM017, SM020, SM021, SM022, SM030, SM033, SM040, SM041,
+  SM056) now skip such operations, and SM054 does not count them. Other rules,
+  such as SM018, still apply. The table stops counting as new after any
+  `RunPython` or `RunSQL` (which may insert rows), and after the model is
+  deleted or renamed.
+- **SM017 no longer flags `AddConstraintNotValid`.** The
+  `django.contrib.postgres` operation adds the constraint `NOT VALID`, the
+  pattern SM017 recommends, but was reported as validating every row.
+- **SM004 flags `AlterField` changes that rewrite or validate the table within
+  one field type.** A `DecimalField` whose `decimal_places` changes or whose
+  `max_digits` decreases (PostgreSQL rewrites the column, and the migration
+  fails on values that no longer fit), and a `ForeignKey` going from
+  `db_constraint=False` to `True` (adding the constraint validates every row),
+  were treated as safe because the field class did not change.
+- **SM001 flags a NOT NULL `ForeignKey` with `db_constraint=False`.** Such a
+  field was skipped, but `db_constraint=False` only leaves out the FOREIGN KEY
+  constraint: the column is still NOT NULL with no default, so adding it fails
+  on a table that has rows.
+- **SM018 flags `RunSQL` that runs `CONCURRENTLY` in an atomic migration.**
+  `CREATE [UNIQUE] INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` and
+  `REINDEX ... CONCURRENTLY` cannot run inside a transaction block, so such a
+  migration failed at `migrate`; SM018 only recognised `AddIndexConcurrently`
+  and `RemoveIndexConcurrently`.
+- **A comment above a SQL statement no longer hides it.** SM048 (`TRUNCATE`),
+  SM049 (`BEGIN`/`COMMIT`/`ROLLBACK`), SM050 (`DROP DATABASE`/`SCHEMA`) and
+  SM038's data check matched the start of each statement, so
+  `"-- cleanup\nTRUNCATE t"` or `"/* old */ DROP SCHEMA s"` passed. Leading
+  `--` and `/* */` comments are now skipped before matching.
+
 ## [0.8.1] - 2026-12-01
 
 ### Added

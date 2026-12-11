@@ -28,7 +28,7 @@ Example::
         # Fail on warning in addition to errors
         "FAIL_ON_WARNING": False,
 
-        # Per-app rule configuration (overrides global settings)
+        # Per-app rule configuration (applied on top of the global settings)
         "APP_RULES": {
             "legacy_app": {
                 "DISABLED_RULES": ["SM001", "SM002"],  # Allow these for legacy
@@ -345,6 +345,32 @@ def get_excluded_apps() -> list[str]:
     return excluded
 
 
+def get_django_app_labels() -> set[str]:
+    """Get the labels of the installed Django apps (``django.contrib.*``).
+
+    Returns:
+        A set of app labels, e.g. ``{"auth", "contenttypes", "sites"}``.
+    """
+    from django.apps import apps
+
+    return {
+        app_config.label
+        for app_config in apps.get_app_configs()
+        if app_config.name.startswith("django.contrib.")
+    }
+
+
+def get_default_excluded_apps() -> set[str]:
+    """Get the apps skipped when no exclusion list is given.
+
+    ``EXCLUDED_APPS`` plus every installed Django app (``django.contrib.*``).
+
+    Returns:
+        A set of app labels.
+    """
+    return set(get_excluded_apps()) | get_django_app_labels()
+
+
 def get_fail_on_warning() -> bool:
     """Get whether to fail on warnings.
 
@@ -563,11 +589,10 @@ def get_app_config(app_label: str) -> dict[str, Any]:
 def is_rule_enabled_for_app(rule_id: str, app_label: str | None = None) -> bool:
     """Check if a rule is enabled for a specific app.
 
-    This function checks rule enablement with the following precedence:
-    1. App-specific DISABLED_RULES
-    2. App-specific DISABLED_CATEGORIES / ENABLED_CATEGORIES
-    3. Global DISABLED_RULES
-    4. Global DISABLED_CATEGORIES / ENABLED_CATEGORIES
+    The rule must pass the app's DISABLED_RULES, DISABLED_CATEGORIES and
+    ENABLED_CATEGORIES, then the global settings (:func:`is_rule_enabled`).
+    App settings can only switch more rules off; they cannot re-enable a rule
+    the global settings switch off.
 
     Args:
         rule_id: The rule ID to check.

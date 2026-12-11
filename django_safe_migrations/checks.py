@@ -81,13 +81,17 @@ def _unapplied_migration_issues(alias: str) -> list[Any]:
         alias: A key of ``settings.DATABASES``.
 
     Returns:
-        The issues found, for apps not in ``EXCLUDED_APPS``.
+        The issues found, for apps not in ``EXCLUDED_APPS`` and not Django's
+        own (``django.contrib``) apps.
     """
     from django.db import connections
     from django.db.migrations.loader import MigrationLoader
 
     from django_safe_migrations.analyzer import MigrationAnalyzer
-    from django_safe_migrations.conf import get_database_vendor, get_excluded_apps
+    from django_safe_migrations.conf import (
+        get_database_vendor,
+        get_default_excluded_apps,
+    )
 
     connection = connections[alias]
     loader = MigrationLoader(connection, ignore_no_migrations=True)
@@ -95,7 +99,7 @@ def _unapplied_migration_issues(alias: str) -> list[Any]:
     analyzer = MigrationAnalyzer(
         db_vendor="postgresql" if vendor == "postgis" else vendor
     )
-    excluded = set(get_excluded_apps())
+    excluded = get_default_excluded_apps()
 
     issues = []
     for (app_label, name), migration in sorted(loader.disk_migrations.items()):

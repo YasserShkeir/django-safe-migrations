@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING, Optional
 
 from django.db import migrations
 
 from django_safe_migrations.rules.base import BaseRule, Issue, Severity
+from django_safe_migrations.rules.run_sql import _runsql_statement_starts
 
 if TYPE_CHECKING:
     from django.db.migrations import Migration
@@ -241,7 +243,9 @@ class ConcurrentInAtomicMigrationRule(BaseRule):
 
     AddIndexConcurrently and RemoveIndexConcurrently require the migration
     to have atomic = False. PostgreSQL cannot run concurrent operations
-    inside a transaction, so Django must disable transaction wrapping.
+    inside a transaction, so Django must disable transaction wrapping. The
+    same applies to RunSQL that runs ``CREATE [UNIQUE] INDEX CONCURRENTLY``,
+    ``DROP INDEX CONCURRENTLY`` or ``REINDEX ... CONCURRENTLY``.
 
     If atomic is not explicitly set to False, the migration will fail
     at runtime with an error like:
@@ -264,6 +268,20 @@ class ConcurrentInAtomicMigrationRule(BaseRule):
         }
     )
 
+    # RunSQL statements PostgreSQL refuses inside a transaction block, matched
+    # from the statement's first keyword. CONCURRENTLY counts only where the
+    # grammar puts it: after CREATE [UNIQUE] INDEX, DROP INDEX or REINDEX's
+    # object kind, or as a REINDEX option not set to false
+    # (REINDEX [ ( option [, ...] ) ] kind [ CONCURRENTLY ] name).
+    CONCURRENT_SQL = re.compile(
+        r"(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\b"
+        r"|REINDEX\s*(?:"
+        r"\([^)]*\bCONCURRENTLY\b(?!\s*(?:FALSE|OFF|0)\b)[^)]*\)"
+        r"|(?:\([^)]*\)\s*)?(?:INDEX|TABLE|SCHEMA|DATABASE|SYSTEM)\s+CONCURRENTLY\b"
+        r")",
+        re.IGNORECASE,
+    )
+
     def check(
         self,
         operation: Operation,
@@ -283,7 +301,14 @@ class ConcurrentInAtomicMigrationRule(BaseRule):
         op_class_name = type(operation).__name__
 
         # Check if this is a concurrent operation
-        if op_class_name not in self.CONCURRENT_OPERATIONS:
+        if isinstance(operation, migrations.RunSQL):
+            if not any(
+                self.CONCURRENT_SQL.match(statement)
+                for statement in _runsql_statement_starts(operation)
+            ):
+                return None
+            op_class_name = "RunSQL with CONCURRENTLY"
+        elif op_class_name not in self.CONCURRENT_OPERATIONS:
             return None
 
         # Check if migration has atomic = False
@@ -315,6 +340,30 @@ class ConcurrentInAtomicMigrationRule(BaseRule):
         Returns:
             A multi-line string with the suggested fix.
         """
+        if isinstance(operation, migrations.RunSQL):
+            return """Fix: Set atomic = False on the Migration class.
+
+PostgreSQL runs CREATE INDEX CONCURRENTLY, DROP INDEX CONCURRENTLY and
+REINDEX ... CONCURRENTLY only outside a transaction block, and Django wraps
+an atomic migration in one.
+
+Correct migration:
+   class Migration(migrations.Migration):
+       atomic = False  # Required for concurrent operations!
+
+       dependencies = [...]
+
+       operations = [
+           migrations.RunSQL(
+               sql="CREATE INDEX CONCURRENTLY ...",
+               reverse_sql="DROP INDEX CONCURRENTLY ...",
+           ),
+       ]
+
+Note: When atomic = False, each operation runs in its own transaction.
+If any operation fails, previous operations will NOT be rolled back.
+"""
+
         op_class_name = type(operation).__name__
         model_name = getattr(operation, "model_name", "model")
 

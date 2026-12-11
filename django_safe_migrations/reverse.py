@@ -37,6 +37,7 @@ from django_safe_migrations.suppression import (
     SuppressionScope,
     find_suppression,
 )
+from django_safe_migrations.utils import get_operation_line_number
 
 if TYPE_CHECKING:
     from django.db.migrations import Migration
@@ -173,11 +174,8 @@ def analyze_reverse_safety(
         if issue is None:
             continue
 
+        operation_line = get_operation_line_number(migration, idx)
         if suppressions:
-            # Only resolve line numbers when there is something to match.
-            from django_safe_migrations.utils import get_operation_line_number
-
-            operation_line = get_operation_line_number(migration, idx)
             # Strict reading only: 0.7 never suppressed rollback warnings, so
             # there is no earlier behaviour to keep.
             suppression = find_suppression(
@@ -220,6 +218,7 @@ def analyze_reverse_safety(
         issue.app_label = app_label
         issue.migration_name = migration_name
         issue.file_path = file_path
+        issue.line_number = operation_line
         issue.operation_index = idx
         issues.append(issue)
 

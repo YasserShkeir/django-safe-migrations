@@ -10,9 +10,11 @@ from django.db import migrations
 
 from django_safe_migrations.rules.base import BaseRule, Issue, Severity
 from django_safe_migrations.rules.run_sql import (  # noqa: F401
+    _runsql_statement_starts,
     _runsql_statements,
     _split_sql_statements,
 )
+from django_safe_migrations.utils import track_new_tables, with_database_operations
 
 if TYPE_CHECKING:
     from django.db.migrations import Migration
@@ -58,7 +60,7 @@ def _is_data_op(operation: object) -> bool:
     if isinstance(operation, migrations.RunPython):
         return True
     if isinstance(operation, migrations.RunSQL):
-        for statement in _runsql_statements(operation):
+        for statement in _runsql_statement_starts(operation):
             if _DML_RE.match(statement):
                 return True
     return False
@@ -138,12 +140,16 @@ class MultipleHeavyOpsSameTableRule(BaseRule):
 
     def check_migration(self, migration: Migration) -> list[Issue]:
         """Flag 3+ heavy ops on the same table."""
+        # Operations on a table this migration created and left empty are cheap.
+        new_tables: set[str] = set()
         counts: dict[str, int] = defaultdict(int)
         for op in getattr(migration, "operations", []):
             if isinstance(op, _HEAVY_OP_TYPES):
                 key = _model_key(op)
-                if key:
+                if key and key not in new_tables:
                     counts[key] += 1
+            for tracked in with_database_operations(op):
+                track_new_tables(tracked, new_tables)
 
         for model, count in counts.items():
             if count >= 3:

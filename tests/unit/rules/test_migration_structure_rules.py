@@ -46,6 +46,18 @@ def _nullable(name: str, max_length: int = 50) -> migrations.AddField:
         ),
         pytest.param(
             MixedSchemaAndDataRule,
+            # Regression: a comment above the DML hid it from the check.
+            [
+                _nullable("email"),
+                migrations.RunSQL(
+                    "-- backfill\n/* step 1 */ UPDATE app_user SET a = 1"
+                ),
+            ],
+            1,
+            id="SM038-flags_runsql_dml_after_leading_comments",
+        ),
+        pytest.param(
+            MixedSchemaAndDataRule,
             [_nullable("email"), _nullable("phone", 20)],
             0,
             id="SM038-allows_schema_only",
@@ -69,6 +81,35 @@ def _nullable(name: str, max_length: int = 50) -> migrations.AddField:
             ],
             1,
             id="SM054-flags_three_heavy_ops_same_table",
+        ),
+        pytest.param(
+            MultipleHeavyOpsSameTableRule,
+            # Regression: a table created in the same migration is empty.
+            [
+                migrations.CreateModel(
+                    "User", [("id", models.BigAutoField(primary_key=True))]
+                ),
+                migrations.AddField("user", "a", models.IntegerField(null=True)),
+                migrations.AddField("user", "b", models.IntegerField(null=True)),
+                migrations.AddIndex("user", models.Index(fields=["a"], name="ix_a")),
+            ],
+            0,
+            id="SM054-ignores_table_created_in_migration",
+        ),
+        pytest.param(
+            MultipleHeavyOpsSameTableRule,
+            # Regression: a RunPython may fill the new table first.
+            [
+                migrations.CreateModel(
+                    "User", [("id", models.BigAutoField(primary_key=True))]
+                ),
+                migrations.RunPython(_noop, migrations.RunPython.noop),
+                migrations.AddField("user", "a", models.IntegerField(null=True)),
+                migrations.AddField("user", "b", models.IntegerField(null=True)),
+                migrations.AddIndex("user", models.Index(fields=["a"], name="ix_a")),
+            ],
+            1,
+            id="SM054-counts_new_table_after_runpython",
         ),
         pytest.param(
             MultipleHeavyOpsSameTableRule,

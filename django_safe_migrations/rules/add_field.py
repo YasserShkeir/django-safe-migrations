@@ -90,17 +90,7 @@ class NotNullWithoutDefaultRule(BaseRule):
             or field.__class__.__name__ in AUTO_FIELD_TYPES
         )
 
-        # OneToOneField and ForeignKey with db_constraint=False are special
-        is_relation_no_constraint = hasattr(field, "db_constraint") and not getattr(
-            field, "db_constraint", True
-        )
-
-        if (
-            is_not_null
-            and not has_default
-            and not is_auto
-            and not is_relation_no_constraint
-        ):
+        if is_not_null and not has_default and not is_auto:
             model_name = getattr(operation, "model_name", "unknown")
             field_name = getattr(operation, "name", "unknown")
 

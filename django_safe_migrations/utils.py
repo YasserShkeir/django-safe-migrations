@@ -258,6 +258,38 @@ def format_operation_name(operation: Any) -> str:
     return op_type
 
 
+def with_database_operations(operation: Any) -> list[Any]:
+    """Return the operation, then the ones a SeparateDatabaseAndState wraps.
+
+    Those wrapped ``database_operations`` run against the database, so they
+    are analysed like top-level operations.
+    """
+    from django.db import migrations
+
+    if isinstance(operation, migrations.SeparateDatabaseAndState):
+        return [operation, *(operation.database_operations or [])]
+    return [operation]
+
+
+def track_new_tables(operation: Any, new_tables: set[str]) -> None:
+    """Update the models whose table the migration created and left empty.
+
+    Call it after each operation, in order. A CreateModel adds its model; a
+    DeleteModel or RenameModel removes it; a RunPython or RunSQL may write rows
+    to any table, so it empties the set.
+    """
+    from django.db import migrations
+
+    if isinstance(operation, (migrations.RunPython, migrations.RunSQL)):
+        new_tables.clear()
+    elif isinstance(operation, migrations.CreateModel):
+        new_tables.add(operation.name_lower)
+    elif isinstance(operation, migrations.DeleteModel):
+        new_tables.discard(operation.name_lower)
+    elif isinstance(operation, migrations.RenameModel):
+        new_tables.discard(operation.old_name_lower)
+
+
 def get_db_vendor() -> str:
     """Get the database vendor from Django settings.
 

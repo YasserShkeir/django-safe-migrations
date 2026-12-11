@@ -73,6 +73,29 @@ SM001_CASES = [
         "email",
         "NOT NULL",
     ),
+    # Regression: db_constraint=False drops the FOREIGN KEY constraint, not the
+    # NOT NULL column, which still fails on a table with rows.
+    fires(
+        "detects_not_null_foreign_key_without_db_constraint",
+        migrations.AddField(
+            model_name="user",
+            name="team",
+            field=models.ForeignKey(
+                "auth.Group", on_delete=models.CASCADE, db_constraint=False
+            ),
+        ),
+        "team",
+    ),
+    silent(
+        "allows_nullable_foreign_key_without_db_constraint",
+        migrations.AddField(
+            model_name="user",
+            name="team",
+            field=models.ForeignKey(
+                "auth.Group", on_delete=models.CASCADE, db_constraint=False, null=True
+            ),
+        ),
+    ),
     silent(
         "allows_nullable_field",
         migrations.AddField(

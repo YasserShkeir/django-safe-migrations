@@ -67,7 +67,7 @@ def test_diff_lists_changed_migration_files_only(repo):
     _write(repo, "myapp/migrations/README.md", "docs\n")
     _write(repo, "myapp/models.py", "# edited\n")
     _write(repo, "myapp/views.py", "# new\n")
-    _git(repo, "add", "-A")  # git diff only sees tracked files
+    _git(repo, "add", "-A")
 
     files = get_changed_migration_files("main")
 
@@ -85,6 +85,24 @@ def test_diff_with_nothing_changed(repo):
     assert get_changed_migration_files("main") == []
 
 
+def test_diff_includes_untracked_migrations(repo):
+    """--diff includes untracked migrations (regression).
+
+    A migration makemigrations just wrote is untracked until it is added, and
+    git diff does not list it, so --diff skipped it.
+    """
+    _write(repo, "myapp/migrations/0001_initial.py", "# edited\n")
+    _write(repo, "myapp/migrations/0002_new.py")
+    _write(repo, "myapp/notes.py")
+    _write(repo, ".gitignore", "*_ignored.py\n")
+    _write(repo, "myapp/migrations/0003_ignored.py")
+
+    assert sorted(get_changed_migration_files("main")) == [
+        str(repo / "myapp/migrations/0001_initial.py"),
+        str(repo / "myapp/migrations/0002_new.py"),
+    ]
+
+
 def test_diff_against_a_custom_ref(repo):
     _write(repo, "myapp/migrations/0002_add_field.py")
     _commit(repo, "0002")
@@ -97,12 +115,28 @@ def test_diff_against_a_custom_ref(repo):
     ]
 
 
+@pytest.mark.parametrize("packages", ["site-packages", "dist-packages"])
+def test_diff_skips_untracked_installed_packages(repo, packages):
+    """An untracked virtualenv in the repository is not the project (regression).
+
+    git ls-files --others listed its apps' migrations, and --diff analysed them.
+    """
+    _write(repo, f"venv/lib/python3.12/{packages}/thirdapp/migrations/0002_x.py")
+    _write(repo, f"{packages}/otherapp/migrations/0001_initial.py")
+    _write(repo, "myapp/migrations/0002_new.py")
+
+    assert get_changed_migration_files("main") == [
+        str(repo / "myapp/migrations/0002_new.py")
+    ]
+
+
 def test_since_commit_ignores_the_working_tree(repo):
     base = _git(repo, "rev-parse", "HEAD")
     _write(repo, "myapp/migrations/0002_add_field.py")
     _commit(repo, "0002")
     _write(repo, "myapp/migrations/0003_uncommitted.py")
     _git(repo, "add", "-A")
+    _write(repo, "myapp/migrations/0004_untracked.py")
 
     assert get_committed_migration_files(base) == [
         str(repo / "myapp/migrations/0002_add_field.py")

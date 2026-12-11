@@ -89,6 +89,22 @@ class AlterColumnTypeRule(BaseRule):
                 )
                 return None
 
+        if old_field is not None and self._enables_db_constraint(old_field, field):
+            return self.create_issue(
+                operation=operation,
+                migration=migration,
+                message=(
+                    f"Setting db_constraint=True on '{operation.name}' on "
+                    f"'{operation.model_name}' adds a FOREIGN KEY constraint, "
+                    "which validates every existing row while holding a lock"
+                ),
+                suggestion=(
+                    "Add the constraint with RunSQL as NOT VALID, run VALIDATE "
+                    "CONSTRAINT in a later migration, and record the field change "
+                    "in Django's state with SeparateDatabaseAndState."
+                ),
+            )
+
         return self.create_issue(
             operation=operation,
             migration=migration,
@@ -96,6 +112,13 @@ class AlterColumnTypeRule(BaseRule):
                 f"Altering field '{operation.name}' on '{operation.model_name}' "
                 f"to type '{field_type}' may require table rewrite and lock"
             ),
+        )
+
+    @staticmethod
+    def _enables_db_constraint(old_field: object, new_field: object) -> bool:
+        """Return True if a relation's FOREIGN KEY constraint is switched on."""
+        return getattr(old_field, "db_constraint", True) is False and bool(
+            getattr(new_field, "db_constraint", False)
         )
 
     # Cross-type changes that are metadata-only on PostgreSQL (no rewrite).
@@ -161,8 +184,26 @@ class AlterColumnTypeRule(BaseRule):
         if old_max is not None and new_max is not None and new_max < old_max:
             return False
 
+        # DecimalField: a new scale, or a lower precision, rewrites the column,
+        # and fails on stored values that no longer fit.
+        if getattr(old_field, "decimal_places", None) != getattr(
+            new_field, "decimal_places", None
+        ):
+            return False
+        old_digits = getattr(old_field, "max_digits", None)
+        new_digits = getattr(new_field, "max_digits", None)
+        if (
+            old_digits is not None
+            and new_digits is not None
+            and new_digits < old_digits
+        ):
+            return False
+
+        if self._enables_db_constraint(old_field, new_field):
+            return False
+
         # Anything left (metadata, default, nullable, db_column, or a
-        # max_length increase) is a safe, non-rewriting change.
+        # max_length or max_digits increase) is a safe, non-rewriting change.
         return True
 
     def _is_likely_safe_change(self, field: object) -> bool:
