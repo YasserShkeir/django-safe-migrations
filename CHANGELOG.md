@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Docs: `APP_RULES` is described as it works.** The configuration guide said
+  app settings take priority over global ones, with an example in which an
+  empty app `ENABLED_CATEGORIES` re-enabled every rule for one app. App
+  settings only switch more rules off; the global settings still apply, and
+  the example did nothing. The guide now says so. Behaviour is unchanged.
 - **Reports locate `RV0xx` and SM027 findings.** `--check-reverse` issues had
   no line number (GitLab Code Quality showed line 1, GitHub annotations and
   SARIF no line); they now point at the operation. SM027 had no file, so its

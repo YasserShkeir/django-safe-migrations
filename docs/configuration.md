@@ -307,24 +307,24 @@ SAFE_MIGRATIONS = {
 }
 ```
 
-**Priority order** (highest to lowest):
+**How app and global settings combine.** For a migration in an app, a rule
+runs only if every setting lets it: the app's `DISABLED_RULES`,
+`DISABLED_CATEGORIES` and `ENABLED_CATEGORIES`, and the global
+`ENABLED_RULES`, `DISABLED_RULES`, `DISABLED_CATEGORIES` and
+`ENABLED_CATEGORIES`. App settings can only switch more rules off for that
+app; they cannot switch back on a rule the global settings switch off. An empty
+app `ENABLED_CATEGORIES` adds no filtering, so the global one still applies.
+`RULE_SEVERITY` is the exception: an app's value replaces the global one for
+that app.
 
-1. App-specific `DISABLED_RULES`
-2. App-specific `DISABLED_CATEGORIES` / `ENABLED_CATEGORIES`
-3. Global `DISABLED_RULES`
-4. Global `DISABLED_CATEGORIES` / `ENABLED_CATEGORIES`
-
-This means you can have strict global rules but relax them for specific apps:
+So put a restriction that only some apps need under those apps, not globally:
 
 ```python
 SAFE_MIGRATIONS = {
-    # Global: enable strict mode
-    "ENABLED_CATEGORIES": ["high-risk"],
-
     "APP_RULES": {
-        # But for legacy_app, allow everything
+        # Only the high-risk rules for this app; every rule for the others
         "legacy_app": {
-            "ENABLED_CATEGORIES": [],  # Empty = no category filtering
+            "ENABLED_CATEGORIES": ["high-risk"],
         },
     },
 }
