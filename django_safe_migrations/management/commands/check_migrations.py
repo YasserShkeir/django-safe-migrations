@@ -332,15 +332,15 @@ class Command(BaseCommand):
                 if rid.strip()
             )
 
-        # Exclude the --exclude-apps and EXCLUDED_APPS apps, and Django's own
-        # apps unless --include-django-apps, which also overrides their listing
-        # in EXCLUDED_APPS (its default lists them).
+        # Skip the --exclude-apps and EXCLUDED_APPS apps, and Django's own apps
+        # unless the command line names them. --include-django-apps checks all
+        # of Django's apps, even those EXCLUDED_APPS lists (its default does).
         django_apps = get_django_app_labels()
         exclude = set(cli_exclude_apps) | set(get_excluded_apps())
         if include_django_apps:
             exclude -= django_apps - set(cli_exclude_apps)
         else:
-            exclude |= django_apps
+            exclude |= django_apps - set(app_labels)
         exclude_apps = sorted(exclude)
 
         # Handle --classify-phase: report deployment phases and exit.

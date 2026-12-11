@@ -627,6 +627,9 @@ default names them), but not `--exclude-apps`:
 python manage.py check_migrations --include-django-apps
 ```
 
+An app named on the command line, such as `check_migrations sites`, is checked
+even without the flag, unless `EXCLUDED_APPS` or `--exclude-apps` lists it.
+
 ### `--diff`
 
 Only check migrations that have changed since a base branch:

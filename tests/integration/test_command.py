@@ -420,6 +420,29 @@ def test_include_django_apps_includes_them(config):
         )
 
 
+@pytest.mark.parametrize(
+    "config,reported",
+    [
+        pytest.param({}, True, id="default-EXCLUDED_APPS"),
+        pytest.param({"EXCLUDED_APPS": ["sites"]}, False, id="listed-in-EXCLUDED_APPS"),
+    ],
+)
+@override_settings(INSTALLED_APPS=WITH_SITES)
+def test_django_app_named_on_the_command_line_is_checked(config, reported):
+    """A Django app named on the command line is checked (regression).
+
+    The django.contrib exclusion dropped it, so `check_migrations sites`
+    reported nothing; EXCLUDED_APPS and --exclude-apps still apply.
+    """
+    with override_settings(SAFE_MIGRATIONS=config):
+        result = run("sites", format="json", database_vendor="postgresql")
+        assert ("SM021" in result.rule_ids()) is reported
+        result = run(
+            "sites", format="json", database_vendor="postgresql", exclude_apps=["sites"]
+        )
+        assert result.json()["total"] == 0
+
+
 def test_unknown_app_label_is_an_error():
     """Regression: a mistyped label reported no issues and exited 0."""
     with pytest.raises(CommandError, match="App 'testap' could not be found"):
