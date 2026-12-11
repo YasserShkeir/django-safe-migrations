@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SARIF no line); they now point at the operation. SM027 had no file, so its
   SARIF result had no location and GitHub code scanning did not show it; it
   now names the first leaf migration's file.
+- **GitLab fingerprints of `RV0xx` findings change once.** The GitLab Code
+  Quality fingerprint includes the line number, which `RV0xx` findings now
+  carry, so after upgrading GitLab shows each of them as resolved and reported
+  again, once. Other findings keep their fingerprints.
 - **`--diff` includes untracked migrations.** `git diff` lists tracked files
   only, so a migration that `makemigrations` had just written, before
   `git add`, was skipped and the run passed. Untracked migration files are now
