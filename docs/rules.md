@@ -282,6 +282,12 @@ Changing column types often requires:
 
 Even seemingly safe changes (like `Integer` → `BigInteger`) can trigger full table rewrites.
 
+When the field's previous definition is known, SM004 also flags a
+`DecimalField` whose `decimal_places` changes or whose `max_digits` decreases
+(a rewrite that also fails on values that no longer fit), and a `ForeignKey`
+whose `db_constraint` goes from `False` to `True` (adding the constraint
+validates every existing row).
+
 ### Safe pattern
 
 ```python

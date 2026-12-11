@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SM004 flags `AlterField` changes that rewrite or validate the table within
+  one field type.** A `DecimalField` whose `decimal_places` changes or whose
+  `max_digits` decreases (PostgreSQL rewrites the column, and the migration
+  fails on values that no longer fit), and a `ForeignKey` going from
+  `db_constraint=False` to `True` (adding the constraint validates every row),
+  were treated as safe because the field class did not change.
 - **SM001 flags a NOT NULL `ForeignKey` with `db_constraint=False`.** Such a
   field was skipped, but `db_constraint=False` only leaves out the FOREIGN KEY
   constraint: the column is still NOT NULL with no default, so adding it fails

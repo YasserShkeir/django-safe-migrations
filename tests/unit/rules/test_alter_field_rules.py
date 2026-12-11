@@ -16,6 +16,23 @@ from django_safe_migrations.rules.alter_field import (
 )
 from tests.unit.rules.cases import assert_case, fires, silent
 
+
+def _alter_price(**kwargs) -> migrations.AlterField:
+    return migrations.AlterField(
+        model_name="product", name="price", field=models.DecimalField(**kwargs)
+    )
+
+
+def _alter_owner(**kwargs) -> migrations.AlterField:
+    return migrations.AlterField(
+        model_name="product",
+        name="owner",
+        field=models.ForeignKey(
+            "auth.User", on_delete=models.CASCADE, null=True, **kwargs
+        ),
+    )
+
+
 SM004_CASES = [
     fires(
         "detects_alter_field",
@@ -159,6 +176,43 @@ SM004_CASES = [
             model_name="user", name="code", field=models.IntegerField()
         ),
         old_field=models.CharField(max_length=50),
+        vendor="postgresql",
+    ),
+    # Regressions: same-class changes that rewrite or validate the table were
+    # treated as safe.
+    fires(
+        "decimal_scale_change_flagged",
+        _alter_price(max_digits=10, decimal_places=4),
+        "price",
+        old_field=models.DecimalField(max_digits=10, decimal_places=2),
+        vendor="postgresql",
+    ),
+    fires(
+        "decimal_precision_decrease_flagged",
+        _alter_price(max_digits=8, decimal_places=2),
+        old_field=models.DecimalField(max_digits=10, decimal_places=2),
+        vendor="mysql",
+    ),
+    silent(
+        "decimal_precision_increase_safe",
+        _alter_price(max_digits=12, decimal_places=2),
+        old_field=models.DecimalField(max_digits=10, decimal_places=2),
+        vendor="postgresql",
+    ),
+    fires(
+        "enabling_fk_db_constraint_flagged",
+        _alter_owner(db_constraint=True),
+        "FOREIGN KEY",
+        "validates every existing row",
+        old_field=models.ForeignKey(
+            "auth.User", on_delete=models.CASCADE, null=True, db_constraint=False
+        ),
+        vendor="postgresql",
+    ),
+    silent(
+        "disabling_fk_db_constraint_safe",
+        _alter_owner(db_constraint=False),
+        old_field=models.ForeignKey("auth.User", on_delete=models.CASCADE, null=True),
         vendor="postgresql",
     ),
 ]
