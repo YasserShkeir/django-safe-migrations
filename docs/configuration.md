@@ -181,7 +181,9 @@ SAFE_MIGRATIONS = {
 
 ### `EXCLUDED_APPS`
 
-List of Django app labels to skip when checking migrations:
+List of Django app labels to skip when checking migrations. Django's own
+`django.contrib.*` apps are skipped whether listed or not (see
+`--include-django-apps`):
 
 ```python
 SAFE_MIGRATIONS = {
@@ -616,7 +618,10 @@ python manage.py check_migrations --exclude-apps legacy_app other_app
 
 ### `--include-django-apps`
 
-By default, Django's built-in apps (auth, admin, etc.) are excluded. Include them with:
+By default, every installed Django app (`django.contrib.*`: auth, admin,
+sites, ...) is left out, here and in the `BLOCK_UNSAFE` check. Include them
+with the flag below. It also overrides their listing in `EXCLUDED_APPS` (whose
+default names them), but not `--exclude-apps`:
 
 ```bash
 python manage.py check_migrations --include-django-apps

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Django's own apps are recognised by package, and
+  `--include-django-apps` includes them.** Only six labels (admin, auth,
+  contenttypes, sessions, messages, staticfiles) were excluded, so with
+  `django.contrib.sites` installed a PostgreSQL run failed on Django's own
+  `sites/0002_alter_domain_unique` (SM021), and so did `migrate` under
+  `BLOCK_UNSAFE` on a new database. Every installed `django.contrib.*` app is
+  now excluded from `check_migrations` and the `BLOCK_UNSAFE` check. The
+  default `EXCLUDED_APPS` also lists the six labels, so `--include-django-apps`
+  changed nothing; it now includes Django's apps even when `EXCLUDED_APPS`
+  names them (`--exclude-apps` still wins).
+- **An app label that is not installed is an error.** `check_migrations
+  testap` (a typo) reported "No migration issues found!" and exited 0; it now
+  raises `CommandError` ("App 'testap' could not be found"), exit code 1.
 - **Operations on a table created earlier in the same migration no longer
   fail the check.** For two models with a circular foreign key,
   `makemigrations` writes `CreateModel`s followed by `AddField`, `AddIndex` and

@@ -8,6 +8,7 @@ from io import StringIO
 from unittest.mock import patch
 
 import pytest
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import SystemCheckError
 from django.db.migrations.loader import MigrationLoader
@@ -75,6 +76,29 @@ def test_nothing_pending_reports_nothing(disk_loader):
 def test_excluded_apps_are_skipped(disk_loader):
     with override_settings(SAFE_MIGRATIONS={**ON, "EXCLUDED_APPS": ["testapp"]}):
         assert check_migration_safety(databases=["default"]) == []
+
+
+def test_django_contrib_apps_are_skipped():
+    """Django's own apps never block migrate (regression).
+
+    On a new PostgreSQL database, sites/0002_alter_domain_unique (an SM021
+    ERROR) blocked migrate: only a fixed list of contrib labels was excluded.
+    """
+    with override_settings(
+        INSTALLED_APPS=[*settings.INSTALLED_APPS, "django.contrib.sites"],
+        SAFE_MIGRATIONS={**ON, "DATABASE_VENDOR": "postgresql"},
+    ):
+        loader = MigrationLoader(None, ignore_no_migrations=True)
+        loader.applied_migrations = {
+            key: migration
+            for key, migration in loader.disk_migrations.items()
+            if key[0] != "sites"
+        }
+        with patch(
+            "django.db.migrations.loader.MigrationLoader",
+            lambda connection, **kwargs: loader,
+        ):
+            assert check_migration_safety(databases=["default"]) == []
 
 
 def test_baseline_entries_are_ignored(disk_loader, tmp_path):

@@ -345,6 +345,21 @@ def get_excluded_apps() -> list[str]:
     return excluded
 
 
+def get_django_app_labels() -> set[str]:
+    """Get the labels of the installed Django apps (``django.contrib.*``).
+
+    Returns:
+        A set of app labels, e.g. ``{"auth", "contenttypes", "sites"}``.
+    """
+    from django.apps import apps
+
+    return {
+        app_config.label
+        for app_config in apps.get_app_configs()
+        if app_config.name.startswith("django.contrib.")
+    }
+
+
 def get_fail_on_warning() -> bool:
     """Get whether to fail on warnings.
 

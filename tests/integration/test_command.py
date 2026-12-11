@@ -14,7 +14,9 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.conf import settings
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
 from django.test import override_settings
 
@@ -375,6 +377,55 @@ def test_exclude_apps_removes_the_app():
     assert all(i["app_label"] != "testapp" for i in result.json()["issues"])
 
 
+WITH_SITES = [*settings.INSTALLED_APPS, "django.contrib.sites"]
+
+
+def _apps_reported(**options: Any) -> set[str]:
+    options.setdefault("exclude_apps", ["testapp"])
+    result = run(format="json", database_vendor="postgresql", **options)
+    return {i["app_label"] for i in result.json()["issues"]}
+
+
+@override_settings(INSTALLED_APPS=WITH_SITES)
+def test_every_django_contrib_app_is_excluded_by_default():
+    """Every django.contrib app is excluded (regression).
+
+    Only six contrib labels were, so Django's own sites/0002 failed the run
+    with SM021 on PostgreSQL.
+    """
+    assert _apps_reported() == set()
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({}, id="default-EXCLUDED_APPS"),
+        pytest.param(
+            {"EXCLUDED_APPS": ["auth", "sites"]}, id="listed-in-EXCLUDED_APPS"
+        ),
+    ],
+)
+@override_settings(INSTALLED_APPS=WITH_SITES)
+def test_include_django_apps_includes_them(config):
+    """--include-django-apps includes them (regression).
+
+    The default EXCLUDED_APPS lists Django's apps, so the flag changed nothing.
+    """
+    with override_settings(SAFE_MIGRATIONS=config):
+        assert {"auth", "contenttypes", "sites"} <= _apps_reported(
+            include_django_apps=True
+        )
+        assert "auth" not in _apps_reported(
+            include_django_apps=True, exclude_apps=["testapp", "auth"]
+        )
+
+
+def test_unknown_app_label_is_an_error():
+    """Regression: a mistyped label reported no issues and exited 0."""
+    with pytest.raises(CommandError, match="App 'testap' could not be found"):
+        run("testap")
+
+
 @pytest.mark.parametrize(
     "argv,expected",
     [
@@ -382,6 +433,7 @@ def test_exclude_apps_removes_the_app():
         (["testapp"], 1),
         (["safeapp", "--format", "json"], 0),
         (["--exclude-apps", "testapp"], 0),
+        (["testap"], 1),
     ],
 )
 def test_cli_exit_code(monkeypatch, argv, expected):
