@@ -497,6 +497,10 @@ def _fk(to, **kwargs):
     return models.ForeignKey(to, on_delete=models.CASCADE, **kwargs)
 
 
+def _insert_rows(apps, schema_editor):
+    apps.get_model("testapp", "Archive").objects.create()
+
+
 class TestModelCreatedInSameMigration:
     """Operations on a table this migration created skip existing-table rules."""
 
@@ -555,6 +559,36 @@ class TestModelCreatedInSameMigration:
             ],
         )
         assert {rule_id for rule_id, _ in found} == {"SM018", "SM019", "SM025"}
+
+    @pytest.mark.parametrize(
+        "between",
+        [
+            pytest.param(
+                migrations.RunPython(_insert_rows, migrations.RunPython.noop),
+                id="RunPython",
+            ),
+            pytest.param(migrations.RunSQL("SELECT 1", ""), id="RunSQL"),
+            pytest.param(migrations.DeleteModel("Archive"), id="DeleteModel"),
+            pytest.param(migrations.RenameModel("Archive", "Store"), id="RenameModel"),
+        ],
+    )
+    def test_table_with_rows_is_not_new(self, mock_migration_factory, between):
+        """A table that may hold rows is checked again (regression).
+
+        A RunPython or RunSQL can insert rows into the table it follows, so an
+        AddField without a default then fails with IntegrityError; after a
+        DeleteModel or RenameModel the name no longer means the new table.
+        """
+        found = self._rule_ids(
+            mock_migration_factory,
+            [
+                _create_model("Archive"),
+                between,
+                migrations.AddField("archive", "total", models.IntegerField()),
+                migrations.AlterField("archive", "note", models.TextField()),
+            ],
+        )
+        assert {"SM001", "SM020"} <= {rule_id for rule_id, _ in found}
 
     def test_model_created_inside_separate_database_and_state(
         self, mock_migration_factory

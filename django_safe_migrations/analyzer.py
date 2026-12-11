@@ -34,6 +34,8 @@ from django_safe_migrations.utils import (
     get_migration_file_path,
     get_operation_line_number,
     resolve_field_before_operation,
+    track_new_tables,
+    with_database_operations,
 )
 
 if TYPE_CHECKING:
@@ -43,7 +45,8 @@ logger = logging.getLogger("django_safe_migrations")
 
 #: Rules about rows already in a table, or about locks held on a table in use
 #: while it is scanned or rewritten. They are skipped for an operation on a
-#: model created earlier in the same migration: that table is new and empty.
+#: model created earlier in the same migration, while that table is still
+#: empty: no RunPython or RunSQL has run since (see ``track_new_tables``).
 NEW_TABLE_EXEMPT_RULES = frozenset(
     {
         "SM001",  # NOT NULL without default: existing rows have no value
@@ -292,21 +295,14 @@ class MigrationAnalyzer:
             len(operations),
         )
 
-        from django.db import migrations as mig_module
-
-        # Models whose table this migration has created so far.
-        created_models: set[str] = set()
+        # Models whose table this migration created and nothing has written to.
+        new_tables: set[str] = set()
 
         for idx, operation in enumerate(operations):
             # Get operation line number for suppression checking
             operation_line = get_operation_line_number(migration, idx)
 
-            # Recurse into SeparateDatabaseAndState so unsafe database
-            # operations hidden inside the wrapper are still analyzed.
-            checked = [operation]
-            if isinstance(operation, mig_module.SeparateDatabaseAndState):
-                checked.extend(operation.database_operations or [])
-            for checked_op in checked:
+            for checked_op in with_database_operations(operation):
                 self._check_operation(
                     operation=checked_op,
                     operation_index=idx,
@@ -318,10 +314,9 @@ class MigrationAnalyzer:
                     suppressions=suppressions,
                     loader=loader,
                     issues=issues,
-                    created_models=created_models,
+                    new_tables=new_tables,
                 )
-                if isinstance(checked_op, mig_module.CreateModel):
-                    created_models.add(checked_op.name_lower)
+                track_new_tables(checked_op, new_tables)
 
         # Migration-level rules: run once per migration over all operations.
         for rule in self.rules:
@@ -472,22 +467,22 @@ class MigrationAnalyzer:
         suppressions: Any,
         loader: Any,
         issues: list[Issue],
-        created_models: set[str],
+        new_tables: set[str],
     ) -> None:
         """Run all enabled rules against a single operation.
 
         The old-field state for ``AlterField`` operations is resolved once
         per operation (not once per rule), avoiding a redundant rebuild of
         the migration state for every rule. Matching issues are appended to
-        ``issues`` in place. ``created_models`` holds the models created
-        earlier in the migration; rules in ``NEW_TABLE_EXEMPT_RULES`` skip
-        operations on them.
+        ``issues`` in place. ``new_tables`` holds the models this migration
+        created and nothing has written to yet; rules in
+        ``NEW_TABLE_EXEMPT_RULES`` skip operations on them.
         """
         from django.db import migrations as mig_module
 
         model_name = getattr(operation, "model_name", None)
-        on_new_table = bool(created_models and model_name) and (
-            str(model_name).lower() in created_models
+        on_new_table = bool(new_tables and model_name) and (
+            str(model_name).lower() in new_tables
         )
 
         # Resolve old field state once per operation (shared by all rules).

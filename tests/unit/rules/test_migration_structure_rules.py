@@ -98,6 +98,21 @@ def _nullable(name: str, max_length: int = 50) -> migrations.AddField:
         ),
         pytest.param(
             MultipleHeavyOpsSameTableRule,
+            # Regression: a RunPython may fill the new table first.
+            [
+                migrations.CreateModel(
+                    "User", [("id", models.BigAutoField(primary_key=True))]
+                ),
+                migrations.RunPython(_noop, migrations.RunPython.noop),
+                migrations.AddField("user", "a", models.IntegerField(null=True)),
+                migrations.AddField("user", "b", models.IntegerField(null=True)),
+                migrations.AddIndex("user", models.Index(fields=["a"], name="ix_a")),
+            ],
+            1,
+            id="SM054-counts_new_table_after_runpython",
+        ),
+        pytest.param(
+            MultipleHeavyOpsSameTableRule,
             [
                 migrations.AddField("user", "a", models.IntegerField(null=True)),
                 migrations.AddField("order", "b", models.IntegerField(null=True)),
