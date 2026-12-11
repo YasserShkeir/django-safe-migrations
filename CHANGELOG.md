@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--diff` includes untracked migrations.** `git diff` lists tracked files
+  only, so a migration that `makemigrations` had just written, before
+  `git add`, was skipped and the run passed. Untracked migration files (not
+  ignored by `.gitignore`) are now checked too. `--since-commit` is unchanged.
 - **`--new-only` reads applied migrations the way Django does.** It read the
   `django_migrations` rows directly, so a squashed migration whose replaced
   migrations were all applied counted as new (Django records the squash only
