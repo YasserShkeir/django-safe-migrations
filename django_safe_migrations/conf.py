@@ -147,6 +147,7 @@ RULE_CATEGORIES: dict[str, list[str]] = {
         "SM034",
         "SM035",
         "SM036",
+        "SM051",
     ],
     # Feature categories
     "naming": ["SM019"],
@@ -168,6 +169,7 @@ RULE_CATEGORIES: dict[str, list[str]] = {
         "SM038",
         "SM041",
         "SM042",
+        "SM051",
     ],
     "performance": ["SM022", "SM025", "SM026", "SM028", "SM033", "SM041", "SM054"],
 }

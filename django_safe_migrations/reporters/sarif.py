@@ -81,6 +81,7 @@ _RULE_DOC_HEADINGS = {
     "SM048": "SM048: truncate_in_runsql",
     "SM049": "SM049: transaction_nesting_in_runsql",
     "SM050": "SM050: drop_database_in_runsql",
+    "SM051": "SM051: recommend_db_default",
     "SM054": "SM054: multiple_heavy_ops_same_table",
     "SM056": "SM056: adding_exclusion_constraint",
 }

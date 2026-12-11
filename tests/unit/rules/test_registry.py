@@ -203,6 +203,11 @@ FIRING: dict[str, Case] = {
     "SM048": Case(lambda: migrations.RunSQL("TRUNCATE TABLE t", "")),
     "SM049": Case(lambda: migrations.RunSQL("BEGIN; UPDATE t SET x = 1; COMMIT", "")),
     "SM050": Case(lambda: migrations.RunSQL("DROP SCHEMA legacy CASCADE", "")),
+    "SM051": Case(
+        lambda: migrations.AddField(
+            "user", "status", models.CharField(default="active")
+        )
+    ),
     "SM056": Case(_sm056, needs_module="django.contrib.postgres.constraints"),
 }
 
@@ -334,6 +339,7 @@ METADATA = {
     "SM048": ("warning", [], None),
     "SM049": ("error", [], None),
     "SM050": ("error", [], None),
+    "SM051": ("info", [], (5, 0)),
     "SM054": ("info", [], None),
     "SM056": ("warning", ["postgresql"], None),
 }

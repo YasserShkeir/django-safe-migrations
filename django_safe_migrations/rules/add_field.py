@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Optional
 
 from django.db import migrations
+from django.db.models.expressions import Func
 
 from django_safe_migrations.rules.base import BaseRule, Issue, Severity
 
@@ -17,6 +18,14 @@ if TYPE_CHECKING:
 AUTO_FIELD_TYPES = frozenset({"AutoField", "BigAutoField", "SmallAutoField"})
 
 logger = logging.getLogger("django_safe_migrations")
+
+
+def _is_a_python_callable(db_default: object | type) -> bool:
+    if not callable(db_default):
+        return False
+
+    # check that is not a db operation from Django
+    return not (isinstance(db_default, type) and issubclass(db_default, Func))
 
 
 class NotNullWithoutDefaultRule(BaseRule):
@@ -81,7 +90,11 @@ class NotNullWithoutDefaultRule(BaseRule):
 
         # Check for db_default (Django 5.0+, where NOT_PROVIDED means unset)
         db_default = getattr(field, "db_default", None)
-        if db_default is not None and db_default is not NOT_PROVIDED:
+        if (
+            db_default is not None
+            and db_default is not NOT_PROVIDED
+            and not _is_a_python_callable(db_default)
+        ):
             has_default = True
 
         # Primary keys and auto fields are OK
@@ -142,6 +155,115 @@ class NotNullWithoutDefaultRule(BaseRule):
        field=models.CharField(max_length=255, null=False),
    )
 """
+
+
+class NotNullWithoutDbDefaultRule(BaseRule):
+    """Detect adding NOT NULL column without default but no db_default value."""
+
+    rule_id = "SM051"
+    severity = Severity.INFO
+    description = (
+        "Adding NOT NULL column without db_default may cause issues during deployment"
+    )
+    django_min_version = (5, 0)
+
+    def check(
+        self,
+        operation: Operation,
+        migration: Migration,
+        **kwargs: object,
+    ) -> Optional[Issue]:
+        """Check if operation adds NOT NULL field with default, no valid db_default.
+
+        Args:
+            operation: The migration operation to check.
+            migration: The migration containing the operation.
+            **kwargs: Additional context.
+
+        Returns:
+            An Issue if the check fails, None otherwise.
+        """
+        if not isinstance(operation, migrations.AddField):
+            return None
+
+        field = operation.field
+
+        # A ManyToManyField adds a join table, not a column, and a
+        # GeneratedField is computed by the database: neither needs a default.
+        if getattr(field, "many_to_many", False) or (
+            field.__class__.__name__ == "GeneratedField"
+        ):
+            return None
+
+        # Check if field is NOT NULL (null=False is default)
+        is_not_null = not getattr(field, "null", False)
+
+        # Check if field has a default - Django uses NOT_PROVIDED sentinel
+        from django.db.models.fields import NOT_PROVIDED
+
+        default_value = getattr(field, "default", NOT_PROVIDED)
+        has_default = default_value is not NOT_PROVIDED
+
+        # Also check has_default() method if available
+        if not has_default and hasattr(field, "has_default"):
+            has_default = field.has_default()
+
+        # Check for db_default (Django 5.0+, where NOT_PROVIDED means unset)
+        db_default = getattr(field, "db_default", None)
+        has_db_default = (
+            (db_default is not None)
+            and (db_default is not NOT_PROVIDED)
+            and (not _is_a_python_callable(db_default))
+        )
+
+        # Primary keys and auto fields are OK
+        is_auto = (
+            getattr(field, "primary_key", False)
+            or field.__class__.__name__ in AUTO_FIELD_TYPES
+        )
+
+        # OneToOneField and ForeignKey with db_constraint=False are special
+        is_relation_no_constraint = hasattr(field, "db_constraint") and not getattr(
+            field, "db_constraint", True
+        )
+
+        if (
+            is_not_null
+            and has_default
+            and not has_db_default
+            and not is_auto
+            and not is_relation_no_constraint
+        ):
+            model_name = getattr(operation, "model_name", "unknown")
+            field_name = getattr(operation, "name", "unknown")
+
+            return self.create_issue(
+                operation=operation,
+                message=(
+                    f"Adding NOT NULL field '{field_name}' to '{model_name}' "
+                    f"without a db_default value can cause issues in deployment"
+                ),
+                migration=migration,
+            )
+
+        return None
+
+    def get_suggestion(self, operation: Operation) -> str:
+        """Return the suggested fix for this operation.
+
+        Args:
+            operation: The problematic operation.
+
+        Returns:
+            A multi-line string with the suggested safe pattern.
+        """
+        return """Safer pattern for adding NOT NULL field with default:
+        Option 1:
+            - Add constant or database function `db_default` value
+
+        Option 2:
+            - Create field as nullable then backfill
+        """
 
 
 class ExpensiveDefaultCallableRule(BaseRule):
