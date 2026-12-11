@@ -346,6 +346,24 @@ class TestAnalyzeAll:
         testapp_issues = [i for i in issues if i.app_label == "testapp"]
         assert len(testapp_issues) > 0
 
+    def test_default_exclusion_skips_every_django_app(self):
+        """analyze_all() skips every django.contrib app, like the command.
+
+        Regression: it used EXCLUDED_APPS only, so Django's own sites/0002
+        was reported (SM021 on PostgreSQL).
+        """
+        from django.conf import settings
+
+        with override_settings(
+            INSTALLED_APPS=[*settings.INSTALLED_APPS, "django.contrib.sites"]
+        ):
+            apps_reported = {
+                i.app_label
+                for i in MigrationAnalyzer(db_vendor="postgresql").analyze_all()
+            }
+        assert "testapp" in apps_reported
+        assert "sites" not in apps_reported
+
 
 class TestAnalyzeNewMigrations:
     """Tests for MigrationAnalyzer.analyze_new_migrations."""
@@ -441,6 +459,23 @@ class TestAnalyzeNewMigrations:
             for app in ("testapp", "admin")
         }
         issues = self._new_issues(disk, exclude_apps=["admin"])
+        assert {issue.app_label for issue in issues} == {"testapp"}
+
+    def test_default_exclusion_skips_every_django_app(self, mock_migration_factory):
+        """Regression: only EXCLUDED_APPS was skipped, not Django's own apps."""
+        unsafe = [migrations.AddField("site", "x", models.CharField(max_length=9))]
+        disk = {
+            (app, "0001_initial"): mock_migration_factory(
+                unsafe, app_label=app, name="0001_initial"
+            )
+            for app in ("testapp", "sites")
+        }
+        from django.conf import settings
+
+        with override_settings(
+            INSTALLED_APPS=[*settings.INSTALLED_APPS, "django.contrib.sites"]
+        ):
+            issues = self._new_issues(disk)
         assert {issue.app_label for issue in issues} == {"testapp"}
 
 

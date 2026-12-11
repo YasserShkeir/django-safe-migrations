@@ -36,11 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `django.contrib.sites` installed a PostgreSQL run failed on Django's own
   `sites/0002_alter_domain_unique` (SM021), and so did `migrate` under
   `BLOCK_UNSAFE` on a new database. Every installed `django.contrib.*` app is
-  now excluded from `check_migrations` and the `BLOCK_UNSAFE` check. The
-  default `EXCLUDED_APPS` also lists the six labels, so `--include-django-apps`
-  changed nothing; it now includes Django's apps even when `EXCLUDED_APPS`
-  names them (`--exclude-apps` still wins). A Django app named on the command
-  line (`check_migrations sites`) is checked, as before.
+  now excluded from `check_migrations`, the `BLOCK_UNSAFE` check, and
+  `MigrationAnalyzer.analyze_all()` / `analyze_new_migrations()` when they get
+  no `exclude_apps`. The default `EXCLUDED_APPS` also lists the six labels, so
+  `--include-django-apps` changed nothing; it now includes Django's apps even
+  when `EXCLUDED_APPS` names them (`--exclude-apps` still wins). A Django app
+  named on the command line (`check_migrations sites`) is checked, as before.
 - **An app label that is not installed is an error.** `check_migrations
   testap` (a typo) reported "No migration issues found!" and exited 0; it now
   raises `CommandError` ("App 'testap' could not be found"), exit code 1.

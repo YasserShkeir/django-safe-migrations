@@ -360,6 +360,17 @@ def get_django_app_labels() -> set[str]:
     }
 
 
+def get_default_excluded_apps() -> set[str]:
+    """Get the apps skipped when no exclusion list is given.
+
+    ``EXCLUDED_APPS`` plus every installed Django app (``django.contrib.*``).
+
+    Returns:
+        A set of app labels.
+    """
+    return set(get_excluded_apps()) | get_django_app_labels()
+
+
 def get_fail_on_warning() -> bool:
     """Get whether to fail on warnings.
 

@@ -90,8 +90,7 @@ def _unapplied_migration_issues(alias: str) -> list[Any]:
     from django_safe_migrations.analyzer import MigrationAnalyzer
     from django_safe_migrations.conf import (
         get_database_vendor,
-        get_django_app_labels,
-        get_excluded_apps,
+        get_default_excluded_apps,
     )
 
     connection = connections[alias]
@@ -100,7 +99,7 @@ def _unapplied_migration_issues(alias: str) -> list[Any]:
     analyzer = MigrationAnalyzer(
         db_vendor="postgresql" if vendor == "postgis" else vendor
     )
-    excluded = set(get_excluded_apps()) | get_django_app_labels()
+    excluded = get_default_excluded_apps()
 
     issues = []
     for (app_label, name), migration in sorted(loader.disk_migrations.items()):

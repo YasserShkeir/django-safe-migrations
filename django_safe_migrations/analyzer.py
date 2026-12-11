@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from django_safe_migrations.conf import (
     get_app_config,
+    get_default_excluded_apps,
     get_disabled_rules,
     get_enabled_rules,
-    get_excluded_apps,
     get_rule_severity_for_app,
     is_rule_enabled_for_app,
 )
@@ -682,9 +682,9 @@ class MigrationAnalyzer:
         """Analyze all migrations in the project.
 
         Args:
-            exclude_apps: List of app labels to exclude (e.g., Django's
-                          built-in apps). If None, uses
-                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings.
+            exclude_apps: List of app labels to exclude. If None, uses
+                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings plus
+                          every installed ``django.contrib`` app.
 
         Returns:
             A list of Issue objects found in all migrations.
@@ -692,7 +692,7 @@ class MigrationAnalyzer:
         from django.db.migrations.loader import MigrationLoader
 
         if exclude_apps is None:
-            exclude_apps = get_excluded_apps()
+            exclude_apps = sorted(get_default_excluded_apps())
 
         issues: list[Issue] = []
         loader = MigrationLoader(None, ignore_no_migrations=True)
@@ -736,9 +736,9 @@ class MigrationAnalyzer:
 
         Args:
             app_label: Optional app label to filter by.
-            exclude_apps: List of app labels to exclude (e.g., Django's
-                          built-in apps). If None, uses
-                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings.
+            exclude_apps: List of app labels to exclude. If None, uses
+                          SAFE_MIGRATIONS["EXCLUDED_APPS"] from settings plus
+                          every installed ``django.contrib`` app.
 
         Returns:
             A list of Issue objects found in unapplied migrations.
@@ -747,7 +747,7 @@ class MigrationAnalyzer:
         from django.db.migrations.loader import MigrationLoader
 
         if exclude_apps is None:
-            exclude_apps = get_excluded_apps()
+            exclude_apps = sorted(get_default_excluded_apps())
 
         issues: list[Issue] = []
         loader = MigrationLoader(connection)
