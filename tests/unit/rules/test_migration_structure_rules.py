@@ -84,6 +84,20 @@ def _nullable(name: str, max_length: int = 50) -> migrations.AddField:
         ),
         pytest.param(
             MultipleHeavyOpsSameTableRule,
+            # Regression: a table created in the same migration is empty.
+            [
+                migrations.CreateModel(
+                    "User", [("id", models.BigAutoField(primary_key=True))]
+                ),
+                migrations.AddField("user", "a", models.IntegerField(null=True)),
+                migrations.AddField("user", "b", models.IntegerField(null=True)),
+                migrations.AddIndex("user", models.Index(fields=["a"], name="ix_a")),
+            ],
+            0,
+            id="SM054-ignores_table_created_in_migration",
+        ),
+        pytest.param(
+            MultipleHeavyOpsSameTableRule,
             [
                 migrations.AddField("user", "a", models.IntegerField(null=True)),
                 migrations.AddField("order", "b", models.IntegerField(null=True)),

@@ -139,11 +139,16 @@ class MultipleHeavyOpsSameTableRule(BaseRule):
 
     def check_migration(self, migration: Migration) -> list[Issue]:
         """Flag 3+ heavy ops on the same table."""
+        operations = getattr(migration, "operations", [])
+        # A table this migration creates is empty, so its operations are cheap.
+        created = {
+            op.name_lower for op in operations if isinstance(op, migrations.CreateModel)
+        }
         counts: dict[str, int] = defaultdict(int)
-        for op in getattr(migration, "operations", []):
+        for op in operations:
             if isinstance(op, _HEAVY_OP_TYPES):
                 key = _model_key(op)
-                if key:
+                if key and key not in created:
                     counts[key] += 1
 
         for model, count in counts.items():

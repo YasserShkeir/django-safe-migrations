@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Operations on a table created earlier in the same migration no longer
+  fail the check.** For two models with a circular foreign key,
+  `makemigrations` writes `CreateModel`s followed by `AddField`, `AddIndex` and
+  `AddConstraint` in one migration; SM001, SM010 and SM011 reported ERRORs
+  about existing rows and locks on tables that are new and empty. The rules
+  about existing rows or locks on a table in use (SM001, SM004, SM005, SM009,
+  SM010, SM011, SM013, SM017, SM020, SM021, SM022, SM030, SM033, SM040, SM041,
+  SM056) now skip such operations, and SM054 does not count them. Other rules,
+  such as SM018, still apply.
 - **SM017 no longer flags `AddConstraintNotValid`.** The
   `django.contrib.postgres` operation adds the constraint `NOT VALID`, the
   pattern SM017 recommends, but was reported as validating every row.

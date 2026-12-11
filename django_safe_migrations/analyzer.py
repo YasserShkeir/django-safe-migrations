@@ -41,6 +41,30 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("django_safe_migrations")
 
+#: Rules about rows already in a table, or about locks held on a table in use
+#: while it is scanned or rewritten. They are skipped for an operation on a
+#: model created earlier in the same migration: that table is new and empty.
+NEW_TABLE_EXEMPT_RULES = frozenset(
+    {
+        "SM001",  # NOT NULL without default: existing rows have no value
+        "SM004",  # column type change: rewrites existing rows under a lock
+        "SM005",  # foreign key: validates existing rows
+        "SM009",  # unique constraint: scans existing rows
+        "SM010",  # index without CONCURRENTLY: blocks writes while built
+        "SM011",  # unique constraint on PostgreSQL: same, plus validation
+        "SM013",  # shorter VARCHAR: rewrites existing rows
+        "SM017",  # check constraint: validates existing rows
+        "SM020",  # NULL to NOT NULL: existing rows may hold NULL
+        "SM021",  # unique=True via AlterField: index build lock
+        "SM022",  # slow callable default: evaluated for the backfill
+        "SM030",  # index removal without CONCURRENTLY: table lock
+        "SM033",  # NOT NULL with a default: rewrites existing rows
+        "SM040",  # unique field with callable default: one value for all rows
+        "SM041",  # stored GeneratedField: computed for every existing row
+        "SM056",  # exclusion constraint: scans existing rows
+    }
+)
+
 
 class MigrationAnalyzer:
     """Analyzes Django migrations for unsafe operations.
@@ -270,39 +294,34 @@ class MigrationAnalyzer:
 
         from django.db import migrations as mig_module
 
+        # Models whose table this migration has created so far.
+        created_models: set[str] = set()
+
         for idx, operation in enumerate(operations):
             # Get operation line number for suppression checking
             operation_line = get_operation_line_number(migration, idx)
 
-            self._check_operation(
-                operation=operation,
-                operation_index=idx,
-                operation_line=operation_line,
-                migration=migration,
-                app_label=app_label,
-                migration_name=migration_name,
-                file_path=file_path,
-                suppressions=suppressions,
-                loader=loader,
-                issues=issues,
-            )
-
             # Recurse into SeparateDatabaseAndState so unsafe database
             # operations hidden inside the wrapper are still analyzed.
+            checked = [operation]
             if isinstance(operation, mig_module.SeparateDatabaseAndState):
-                for db_op in operation.database_operations or []:
-                    self._check_operation(
-                        operation=db_op,
-                        operation_index=idx,
-                        operation_line=operation_line,
-                        migration=migration,
-                        app_label=app_label,
-                        migration_name=migration_name,
-                        file_path=file_path,
-                        suppressions=suppressions,
-                        loader=loader,
-                        issues=issues,
-                    )
+                checked.extend(operation.database_operations or [])
+            for checked_op in checked:
+                self._check_operation(
+                    operation=checked_op,
+                    operation_index=idx,
+                    operation_line=operation_line,
+                    migration=migration,
+                    app_label=app_label,
+                    migration_name=migration_name,
+                    file_path=file_path,
+                    suppressions=suppressions,
+                    loader=loader,
+                    issues=issues,
+                    created_models=created_models,
+                )
+                if isinstance(checked_op, mig_module.CreateModel):
+                    created_models.add(checked_op.name_lower)
 
         # Migration-level rules: run once per migration over all operations.
         for rule in self.rules:
@@ -453,15 +472,23 @@ class MigrationAnalyzer:
         suppressions: Any,
         loader: Any,
         issues: list[Issue],
+        created_models: set[str],
     ) -> None:
         """Run all enabled rules against a single operation.
 
         The old-field state for ``AlterField`` operations is resolved once
         per operation (not once per rule), avoiding a redundant rebuild of
         the migration state for every rule. Matching issues are appended to
-        ``issues`` in place.
+        ``issues`` in place. ``created_models`` holds the models created
+        earlier in the migration; rules in ``NEW_TABLE_EXEMPT_RULES`` skip
+        operations on them.
         """
         from django.db import migrations as mig_module
+
+        model_name = getattr(operation, "model_name", None)
+        on_new_table = bool(created_models and model_name) and (
+            str(model_name).lower() in created_models
+        )
 
         # Resolve old field state once per operation (shared by all rules).
         is_alter_field = (
@@ -491,6 +518,9 @@ class MigrationAnalyzer:
 
             # Skip rules that require a newer Django than is installed
             if not rule.applies_to_django():
+                continue
+
+            if on_new_table and rule.rule_id in NEW_TABLE_EXEMPT_RULES:
                 continue
 
             # Inline suppression (migration-scoped or operation-scoped). As in

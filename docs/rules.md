@@ -10,6 +10,17 @@ Django Safe Migrations includes rules to detect common unsafe migration patterns
 | **WARNING** | May cause issues depending on your deployment strategy     |
 | **INFO**    | Best practice recommendation                               |
 
+## Tables created in the same migration
+
+An operation on a model that the same migration created earlier (for example
+the `AddField`, `AddIndex` and `AddConstraint` that `makemigrations` writes
+after two `CreateModel`s with a circular foreign key) runs on a new, empty
+table. The rules about existing rows or about locking a table in use are
+skipped for it: SM001, SM004, SM005, SM009, SM010, SM011, SM013, SM017, SM020,
+SM021, SM022, SM030, SM033, SM040, SM041 and SM056, and SM054 does not count
+it. The other rules still apply. A table created by an earlier migration is
+not treated as new.
+
 ______________________________________________________________________
 
 ## SM001: NOT NULL Without Default

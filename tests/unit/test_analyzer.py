@@ -531,6 +531,96 @@ class TestSeparateDatabaseAndState:
         assert issues == []
 
 
+class AddIndexConcurrently(migrations.AddIndex):
+    """Stand-in for django.contrib.postgres's operation (it needs psycopg)."""
+
+
+def _create_model(name, *fields):
+    return migrations.CreateModel(
+        name=name, fields=[("id", models.BigAutoField(primary_key=True)), *fields]
+    )
+
+
+def _fk(to, **kwargs):
+    return models.ForeignKey(to, on_delete=models.CASCADE, **kwargs)
+
+
+class TestModelCreatedInSameMigration:
+    """Operations on a table this migration created skip existing-table rules."""
+
+    def _rule_ids(self, mock_migration_factory, operations):
+        migration = mock_migration_factory(operations)
+        issues = MigrationAnalyzer(db_vendor="postgresql").analyze_migration(
+            migration, app_label="testapp", migration_name="0001_test"
+        )
+        return {(issue.rule_id, issue.operation) for issue in issues}
+
+    def test_circular_foreign_key_initial_migration(self, mock_migration_factory):
+        """Makemigrations output for a circular foreign key passes (regression).
+
+        Its AddField, AddConstraint and AddIndex on the new tables failed the
+        run with three ERRORs.
+        """
+        found = self._rule_ids(
+            mock_migration_factory,
+            [
+                _create_model("Author"),
+                _create_model("Book", ("author", _fk("testapp.author"))),
+                migrations.AddField("author", "favorite_book", _fk("testapp.book")),
+                migrations.AddConstraint(
+                    "book",
+                    models.UniqueConstraint(fields=["author"], name="one_per_author"),
+                ),
+                migrations.AddIndex(
+                    "author", models.Index(fields=["id"], name="author_id_idx")
+                ),
+                # A model this migration did not create is still checked.
+                migrations.AddField("publisher", "owner", _fk("testapp.author")),
+            ],
+        )
+        assert found == {
+            ("SM001", "AddField(publisher.owner)"),
+            ("SM005", "AddField(publisher.owner)"),
+        }
+
+    def test_rules_that_apply_to_a_new_table_still_run(self, mock_migration_factory):
+        """Rules that hold for a new table still run on it.
+
+        CONCURRENTLY in an atomic migration fails on any table, and the naming
+        and index advice apply to new tables too.
+        """
+        found = self._rule_ids(
+            mock_migration_factory,
+            [
+                _create_model("Author"),
+                migrations.AddField("Author", "order", models.IntegerField(null=True)),
+                migrations.AddField(
+                    "author", "mentor", _fk("testapp.author", db_index=False, null=True)
+                ),
+                AddIndexConcurrently(
+                    "author", models.Index(fields=["id"], name="author_id_idx")
+                ),
+            ],
+        )
+        assert {rule_id for rule_id, _ in found} == {"SM018", "SM019", "SM025"}
+
+    def test_model_created_inside_separate_database_and_state(
+        self, mock_migration_factory
+    ):
+        """A CreateModel in database_operations also creates the table."""
+        found = self._rule_ids(
+            mock_migration_factory,
+            [
+                migrations.SeparateDatabaseAndState(
+                    database_operations=[_create_model("Author")],
+                    state_operations=[_create_model("Author")],
+                ),
+                migrations.AddField("author", "name", models.CharField(max_length=9)),
+            ],
+        )
+        assert "SM001" not in {rule_id for rule_id, _ in found}
+
+
 class TestSquashedMigrations:
     """Tests for handling squashed/replaced migrations without KeyError."""
 
