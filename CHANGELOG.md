@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SM018 flags `RunSQL` that runs `CONCURRENTLY` in an atomic migration.**
+  `CREATE [UNIQUE] INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` and
+  `REINDEX ... CONCURRENTLY` cannot run inside a transaction block, so such a
+  migration failed at `migrate`; SM018 only recognised `AddIndexConcurrently`
+  and `RemoveIndexConcurrently`.
 - **A comment above a SQL statement no longer hides it.** SM048 (`TRUNCATE`),
   SM049 (`BEGIN`/`COMMIT`/`ROLLBACK`), SM050 (`DROP DATABASE`/`SCHEMA`) and
   SM038's data check matched the start of each statement, so

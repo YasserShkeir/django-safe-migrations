@@ -910,8 +910,9 @@ ______________________________________________________________________
 
 ### What it detects
 
-Using `AddIndexConcurrently` or `RemoveIndexConcurrently` in a migration without
-`atomic = False`:
+Using `AddIndexConcurrently` or `RemoveIndexConcurrently`, or a `RunSQL` that
+runs `CREATE [UNIQUE] INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` or
+`REINDEX ... CONCURRENTLY`, in a migration without `atomic = False`:
 
 ```python
 # ERROR
