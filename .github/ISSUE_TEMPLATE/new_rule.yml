@@ -1,0 +1,23 @@
+name: New rule or feature
+description: A migration pattern that should be caught, or something the tool should do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What went wrong in production, or what you cannot do today.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: An example
+      description: For a rule, the unsafe migration and the safe way to write it.
+      render: python
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself.
