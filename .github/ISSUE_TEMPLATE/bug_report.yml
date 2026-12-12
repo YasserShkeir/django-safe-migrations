@@ -22,6 +22,6 @@ body:
     attributes:
       label: Versions
       description: django-safe-migrations, Django, Python and the database.
-      placeholder: "django-safe-migrations 0.8.2, Django 5.2, Python 3.13, PostgreSQL 16"
+      placeholder: "django-safe-migrations 0.8.3, Django 5.2, Python 3.13, PostgreSQL 16"
     validations:
       required: true
