@@ -7,7 +7,15 @@
  * The theme's secondary text (sidebar section labels, code comments) sits
  * just under the line, at 4.06:1 to 4.48:1, so it is made a little stronger.
  * So is the dark theme's colour for built-in names in code (4.48:1).
+ *
+ * Links in running text were set apart by colour only (WCAG 1.4.1), so they
+ * are underlined.
  */
+
+.md-typeset a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
 :root {
   --md-primary-fg-color: #2e7d32;
   --md-primary-fg-color--light: #60ad5e;
