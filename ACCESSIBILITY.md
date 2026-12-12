@@ -13,12 +13,12 @@ programs. An accessibility problem is treated as a bug.
 
 ## What is covered
 
-| Part                     | State                                                                                                                                                                                               |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Console report           | Every finding carries its severity as a word (`ERROR`, `WARNING`, `INFO`) and its rule ID, so colour is never the only signal. The symbols fall back to plain ASCII when the terminal is not UTF-8. |
-| Colour                   | On for a terminal, off for a file or a pipe. `--no-color`, `--force-color` and the `NO_COLOR` environment variable are followed. This applies to versions after 0.8.2; see "Known limitations".     |
-| Machine-readable reports | `--format json`, `sarif`, `github` and `gitlab` carry the same findings, so a code host or an editor can present them in its own accessible way.                                                    |
-| Documentation            | Built with Material for MkDocs: light and dark themes, keyboard navigation and search. See "Known limitations" for the audit.                                                                       |
+| Part                     | State                                                                                                                                                                                                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Console report           | Every finding carries its severity as a word (`ERROR`, `WARNING`, `INFO`) and its rule ID, so colour is never the only signal. The symbols fall back to plain ASCII when the terminal is not UTF-8.                                                                                          |
+| Colour                   | On for a terminal, off for a file or a pipe. `--no-color`, `--force-color` and the `NO_COLOR` environment variable are followed. This applies to versions after 0.8.2; see "Known limitations".                                                                                              |
+| Machine-readable reports | `--format json`, `sarif`, `github` and `gitlab` carry the same findings, so a code host or an editor can present them in its own accessible way.                                                                                                                                             |
+| Documentation            | Built with Material for MkDocs: light and dark themes, keyboard navigation and search. Six pages (home, quick start, rules, configuration, custom rules, comparison) were audited for text contrast in both themes with AccessLint: no violations. See "Known limitations" for what remains. |
 
 ## Supported environments
 
@@ -30,12 +30,12 @@ lists. A UTF-8 terminal gets Unicode symbols; any other gets ASCII ones.
 - In 0.8.2 and earlier, `--no-color` and `NO_COLOR` are ignored when the
   output is a terminal. Redirect the output, or use `--format json`, to get
   plain text there. Fixed in the next release.
-- An automated audit of the documentation's home page (AccessLint, WCAG 2.2
-  level A and AA rules) found two kinds of problem. Links in the light theme
-  have a contrast of 2.81:1, where 4.5:1 is the minimum. The theme also puts
-  `aria-expanded` on its navigation elements, which is not allowed there.
-  Neither is fixed yet. The dark theme was not audited, and the pages have not
-  been audited one by one.
+- The contrast fix is on the `latest` documentation. The `stable`
+  documentation keeps the old colours, with links and the header title at
+  2.81:1 (4.5:1 is the minimum), until the next release.
+- The documentation theme puts `aria-expanded` on its navigation elements,
+  which is not allowed there. This is not fixed.
+- Only the six pages named above were audited, and only by an automated tool.
 - Suggestions in the console report are in English only.
 - Nobody has tested the output or the documentation with a screen reader yet.
 

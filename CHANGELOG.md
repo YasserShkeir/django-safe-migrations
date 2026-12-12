@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and for the command's own messages, and `--force-color` colours a file or a
   pipe. Without any of them, nothing changes: a terminal is coloured, a file or
   a pipe is not.
+- **Documentation text has enough contrast.** Links and the header title were
+  at 2.81:1 in the light theme, where 4.5:1 is the minimum, and some secondary
+  text and code colours sat just under it in both themes. The docs now use a
+  darker green and slightly stronger secondary colours.
 
 ### Added
 

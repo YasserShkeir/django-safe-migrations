@@ -1,0 +1,28 @@
+/*
+ * Colours with enough contrast for text (WCAG 2.2, 1.4.3: at least 4.5:1).
+ *
+ * Material's stock "green" gives 2.81:1, both for links on a white page and
+ * for the white title on the header. This darker green gives 5.13:1.
+ *
+ * The theme's secondary text (sidebar section labels, code comments) sits
+ * just under the line, at 4.06:1 to 4.48:1, so it is made a little stronger.
+ * So is the dark theme's colour for built-in names in code (4.48:1).
+ */
+:root {
+  --md-primary-fg-color: #2e7d32;
+  --md-primary-fg-color--light: #60ad5e;
+  --md-primary-fg-color--dark: #1b5e20;
+}
+
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #2e7d32;
+  --md-accent-fg-color: #1b5e20;
+  --md-default-fg-color--light: hsla(0, 0%, 0%, 0.62);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #81c784;
+  --md-accent-fg-color: #a5d6a7;
+  --md-default-fg-color--light: hsla(var(--md-hue), 15%, 90%, 0.7);
+  --md-code-hl-constant-color: #a497ea;
+}

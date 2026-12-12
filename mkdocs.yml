@@ -10,14 +10,14 @@ theme:
   name: material
   palette:
     - scheme: default
-      primary: green
-      accent: light-green
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - scheme: slate
-      primary: green
-      accent: light-green
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
@@ -30,6 +30,10 @@ theme:
     - search.highlight
     - content.code.copy
     - content.tabs.link
+
+# Custom colours: see the comment in the stylesheet.
+extra_css:
+  - stylesheets/extra.css
 
 nav:
   - Home: index.md
