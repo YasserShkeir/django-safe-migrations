@@ -1,0 +1,42 @@
+name: Wrong result
+description: A safe migration was flagged, or an unsafe one was not.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Which kind
+      options:
+        - "False alarm: a safe operation was flagged"
+        - "Missed: an unsafe operation was not flagged"
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule
+      description: The rule ID that fired, or the one you expected.
+      placeholder: SM010
+  - type: textarea
+    id: migration
+    attributes:
+      label: The migration
+      description: The smallest migration (or `operations` list) that shows it. Remove anything private.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why the result is wrong
+      description: What the database really does with this operation. A link to its documentation helps.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: django-safe-migrations, Django and the database.
+      placeholder: "django-safe-migrations 0.8.2, Django 5.2, PostgreSQL 16"
+    validations:
+      required: true

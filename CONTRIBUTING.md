@@ -4,7 +4,9 @@ Thank you for your interest in contributing to django-safe-migrations! This docu
 
 ## Code of Conduct
 
-Please be respectful and constructive in all interactions. We welcome contributors of all experience levels.
+This project follows a [Code of Conduct](CODE_OF_CONDUCT.md). We welcome contributors of all experience levels.
+
+Accessibility problems are bugs here: see [ACCESSIBILITY.md](ACCESSIBILITY.md) for what is covered and how to report one.
 
 ## Getting Started
 

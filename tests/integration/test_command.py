@@ -256,6 +256,55 @@ def test_console_output_lists_rules(sqlite_report):
         assert rule_id in result.out
 
 
+class Terminal(StringIO):
+    """A stream that says it is a terminal, so the report is coloured by default."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def run_on_terminal(monkeypatch, env: dict[str, str], **options: Any) -> str:
+    """Run the console report on a terminal and return what it printed."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    out = Terminal()
+    with pytest.raises(SystemExit):
+        call_command(
+            "check_migrations",
+            "testapp",
+            database_vendor="sqlite",
+            stdout=out,
+            stderr=Terminal(),
+            **options,
+        )
+    return out.getvalue()
+
+
+ANSI = "\x1b["
+
+
+@pytest.mark.parametrize(
+    "env, options, coloured",
+    [
+        ({}, {}, True),  # a terminal is coloured by default
+        ({}, {"no_color": True}, False),
+        ({"NO_COLOR": "1"}, {}, False),
+        ({"NO_COLOR": ""}, {}, True),  # empty means unset (no-color.org)
+        ({"NO_COLOR": "1"}, {"force_color": True}, True),  # the flag wins
+    ],
+)
+def test_console_colour_follows_flags_and_no_color(monkeypatch, env, options, coloured):
+    """Regression: --no-color and NO_COLOR were ignored on a terminal."""
+    assert (ANSI in run_on_terminal(monkeypatch, env, **options)) is coloured
+
+
+def test_force_color_colours_a_pipe(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert ANSI not in run("testapp", database_vendor="sqlite").out
+    assert ANSI in run("testapp", database_vendor="sqlite", force_color=True).out
+
+
 # (SAFE_MIGRATIONS, rules that must be reported, rules that must not be)
 SETTINGS_CASES = [
     ({"DISABLED_RULES": ["SM001"]}, {"SM002"}, {"SM001"}),

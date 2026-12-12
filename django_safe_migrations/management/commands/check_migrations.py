@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import IO, Any
 
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.core.management.color import no_style
 
 from django_safe_migrations.analyzer import MigrationAnalyzer
 from django_safe_migrations.conf import (
@@ -23,6 +25,22 @@ from django_safe_migrations.reporters import get_reporter
 from django_safe_migrations.rules import ALL_RULES, _load_extra_rules
 from django_safe_migrations.rules.base import Issue, Severity
 from django_safe_migrations.suppression import format_suppression_report
+
+
+def _console_color(options: dict[str, Any]) -> bool | None:
+    """Whether the console report is coloured; ``None`` leaves it to the reporter.
+
+    ``--no-color`` and ``--force-color`` decide first, then a non-empty
+    ``NO_COLOR`` environment variable (https://no-color.org). Otherwise the
+    reporter colours a terminal and leaves a file or a pipe plain.
+    """
+    if options.get("no_color"):
+        return False
+    if options.get("force_color"):
+        return True
+    if os.environ.get("NO_COLOR"):
+        return False
+    return None
 
 
 class Command(BaseCommand):
@@ -286,6 +304,11 @@ class Command(BaseCommand):
         """
         output_format = options["format"]
 
+        if _console_color(options) is False:
+            # Django does this for --no-color; NO_COLOR gets the same.
+            self.style = no_style()
+            self.stderr.style_func = None
+
         # Handle --list-rules
         if options.get("list_rules"):
             self.list_rules(output_format)
@@ -519,6 +542,9 @@ class Command(BaseCommand):
             reporter_kwargs: dict[str, object] = {"stream": output_stream}
             if output_format == "console":
                 reporter_kwargs["show_suggestions"] = show_suggestions
+                use_color = _console_color(options)
+                if use_color is not None:
+                    reporter_kwargs["use_color"] = use_color
 
             reporter = get_reporter(output_format, **reporter_kwargs)
 

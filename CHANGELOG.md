@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--no-color` and `NO_COLOR` are followed.** On a terminal the console
+  report was always coloured: Django's `--no-color` flag and the `NO_COLOR`
+  environment variable were ignored. Both now switch colour off, for the report
+  and for the command's own messages, and `--force-color` colours a file or a
+  pipe. Without any of them, nothing changes: a terminal is coloured, a file or
+  a pipe is not.
+
+### Added
+
+- `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `ACCESSIBILITY.md`, issue
+  forms and a pull request template.
+
 ## [0.8.2] - 2026-12-11
 
 ### Fixed

@@ -1,0 +1,27 @@
+name: Bug report
+description: Something crashes, or a command or report does not work as documented.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you got. Paste the full error if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The command, the relevant `SAFE_MIGRATIONS` settings, and the smallest migration that shows it.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: django-safe-migrations, Django, Python and the database.
+      placeholder: "django-safe-migrations 0.8.2, Django 5.2, Python 3.13, PostgreSQL 16"
+    validations:
+      required: true
