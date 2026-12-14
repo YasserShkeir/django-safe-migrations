@@ -55,6 +55,9 @@ jobs:
     # ubuntu-latest (26.04) has no Python 3.9 build; keep 3.9 on 24.04.
     runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     needs: lint
+    permissions:
+      contents: read
+      id-token: write  # the Codecov upload authenticates with OIDC
     strategy:
       fail-fast: false
       matrix:
@@ -121,11 +124,15 @@ jobs:
         run: |
           pytest tests -v --cov=django_safe_migrations --cov-report=xml -n auto
 
+      # Codecov refuses tokenless uploads from this repository's own branches
+      # ("Token required"), so authenticate with GitHub's OIDC token. A pull
+      # request from a fork gets no OIDC token, and its upload is tokenless.
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         if: matrix.python-version == '3.12' && matrix.django-version == '4.2'
         with:
           files: ./coverage.xml
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
           fail_ci_if_error: false
 
   test-postgres:
