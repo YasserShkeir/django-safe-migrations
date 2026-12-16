@@ -697,6 +697,21 @@ INFO [SM033] testapp/migrations/0024_field_with_default.py
 
 ### Why It's Dangerous
 
+The `default` value is used to fill out the values of any existing rows, then removed.
+Any further enforcement of expected value is then done at the Django layer.
+
+Depending on deployment methods, in the period of time between the migration being applied
+and the next application version being rolled out, there is no default value available
+for any newly inserted rows, which can cause failures for any code that attempts to
+update the values from the old version of the code.
+
+For Postgres, adding a column with a constant default value does not require each row of the table to
+be updated during the ALTER TABLE operation, meaning that it is able to be fast on large
+tables. The value is instead returned when a row is accessed or applied when the table is
+rewritten.
+
+For older databases:
+
 When you add a NOT NULL column with a Python-level `default`:
 
 1. Django generates SQL that adds the column with a server-side DEFAULT

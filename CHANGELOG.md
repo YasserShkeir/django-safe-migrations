@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SM033 no longer reports issues on GeneratedField or model to model fields** when specified
   with a default value
 
+### Changed
+- **Change SM033 messages** to refer to issue that can occur when deploying field with `default` but no `db_default`
+  when migration to add field is applied but code that is aware of the new field is not deployed
+  yet.
+
 ## [0.8.3] - 2026-12-12
 
 ### Fixed
