@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Links in the documentation are underlined.** They were set apart by
   colour only, which some readers cannot see (the configuration page had 25
   such links).
+- **SM033 no longer reports issues on GeneratedField or model to model fields** when specified
+  with a default value
 
 ## [0.8.3] - 2026-12-12
 

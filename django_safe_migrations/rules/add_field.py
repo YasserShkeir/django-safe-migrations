@@ -624,6 +624,13 @@ class AddFieldWithDefaultRule(BaseRule):
         if getattr(field, "null", False):
             return None
 
+        # A ManyToManyField adds a join table, not a column, and a
+        # GeneratedField is computed by the database: neither needs a default.
+        if getattr(field, "many_to_many", False) or (
+            field.__class__.__name__ == "GeneratedField"
+        ):
+            return None
+
         # Check if field has a default
         from django.db.models.fields import NOT_PROVIDED
 
