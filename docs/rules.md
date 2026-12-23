@@ -1639,7 +1639,22 @@ ______________________________________________________________________
 
 `AddField` with `null=False` and a Python-level `default` value (but not `db_default`).
 
-### Why it's dangerous
+### Why it's dangerous (PostgreSQL 11+ and MySQL 8.0.12+)
+
+The `default` value is used to fill out the values of any existing rows, then removed.
+Any further enforcement of expected value is then done at the Django layer.
+
+Depending on deployment methods, in the period of time between the migration being applied
+and the next application version being rolled out, there is no default value available
+for any newly inserted rows, which can cause failures for any code that attempts to
+update the values from the old version of the code.
+
+For Postgres, adding a column with a constant default value does not require each row of the table to
+be updated during the ALTER TABLE operation, meaning that it is able to be fast on large
+tables. The value is instead returned when a row is accessed or applied when the table is
+rewritten.
+
+### Why it's dangerous (older versions of PostgreSQL and MySQL)
 
 PostgreSQL 11+ and MySQL 8.0.12+ add a column with a constant default as a metadata-only change. On older versions, and on SQLite (where Django rebuilds the table), adding a NOT NULL column with a default rewrites every existing row, which is slow and holds locks on large tables. A callable default (e.g. `timezone.now`) is covered by SM022.
 

@@ -589,7 +589,7 @@ class AddFieldWithDefaultRule(BaseRule):
 
     rule_id = "SM033"
     severity = Severity.INFO
-    description = "NOT NULL field with a default rewrites rows on older databases"
+    description = "Inserts from old code fails until code with new field is deployed."
 
     # Auto fields don't need this check
     AUTO_FIELD_TYPES = AUTO_FIELD_TYPES
@@ -600,7 +600,7 @@ class AddFieldWithDefaultRule(BaseRule):
         migration: Migration,
         **kwargs: object,
     ) -> Optional[Issue]:
-        """Check if operation adds a NOT NULL field with a default.
+        """Check if operation adds a NOT NULL field with a default without db_default.
 
         Args:
             operation: The migration operation to check.
@@ -608,7 +608,7 @@ class AddFieldWithDefaultRule(BaseRule):
             **kwargs: Additional context.
 
         Returns:
-            An Issue if a NOT NULL field has a Python-level default.
+            An Issue if a NOT NULL field has a Python-level default and no db_default.
         """
         if not isinstance(operation, migrations.AddField):
             return None
@@ -622,6 +622,13 @@ class AddFieldWithDefaultRule(BaseRule):
 
         # Skip nullable fields (they don't rewrite rows)
         if getattr(field, "null", False):
+            return None
+
+        # A ManyToManyField adds a join table, not a column, and a
+        # GeneratedField is computed by the database: neither needs a default.
+        if getattr(field, "many_to_many", False) or (
+            field.__class__.__name__ == "GeneratedField"
+        ):
             return None
 
         # Check if field has a default
@@ -642,11 +649,9 @@ class AddFieldWithDefaultRule(BaseRule):
             migration=migration,
             message=(
                 f"Adding NOT NULL field '{operation.name}' on "
-                f"'{operation.model_name}' with a default value. PostgreSQL 11+ "
-                "and MySQL 8.0.12+ add a constant default without rewriting the "
-                "table; older versions, and SQLite (where Django rebuilds the "
-                "table), rewrite every existing row. On large tables there, add "
-                "the field as nullable, backfill, then set NOT NULL."
+                f"'{operation.model_name}' with a default value. "
+                "Inserts from old code that does not know of the new field fail "
+                "until code with the new field is deployed."
             ),
         )
 
@@ -659,36 +664,16 @@ class AddFieldWithDefaultRule(BaseRule):
         Returns:
             A string with the suggested fix.
         """
-        field_name = getattr(operation, "name", "field_name")
-        model_name = getattr(operation, "model_name", "model")
+        return """Safe pattern for adding NOT NULL field with default:
 
-        return f"""Safe pattern for adding NOT NULL field with default:
-
-1. Add field as nullable (instant, no row rewrite):
-   migrations.AddField(
-       model_name='{model_name}',
-       name='{field_name}',
-       field=models.FieldType(null=True),
-   )
-
-2. Backfill existing rows in batches:
-   def backfill(apps, schema_editor):
-       Model = apps.get_model('app', '{model_name}')
-       batch_size = 1000
-       while Model.objects.filter({field_name}__isnull=True).exists():
-           ids = list(Model.objects.filter({field_name}__isnull=True)
-                      .values_list('id', flat=True)[:batch_size])
-           Model.objects.filter(id__in=ids).update({field_name}=default_val)
-
-3. Set NOT NULL in a separate migration:
-   migrations.AlterField(
-       model_name='{model_name}',
-       name='{field_name}',
-       field=models.FieldType(null=False, default=default_val),
-   )
-
-Alternative (Django 5.0+): Use db_default for database-level defaults:
+Django 5.0+: Use db_default for database-level defaults if constant value or database
+function:
    field=models.IntegerField(db_default=0)
+
+Alternative:
+1. Add field as nullable (instant, no row rewrite):
+2. Backfill existing rows in batches:
+3. Set NOT NULL in a separate migration:
 """
 
 

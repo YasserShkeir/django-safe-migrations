@@ -32,7 +32,7 @@ def _with_db_default(field):
     return field
 
 
-def _add_generated_field(db_persist):
+def _add_generated_field(db_persist, has_default_value: bool = False):
     """Build the operation lazily: GeneratedField exists on Django 5.0+."""
 
     def build():
@@ -43,6 +43,8 @@ def _add_generated_field(db_persist):
             output_field=models.IntegerField(),
             db_persist=db_persist,
         )
+        if has_default_value:
+            field.default = None
         return migrations.AddField(model_name="item", name="double", field=field)
 
     return build
@@ -555,6 +557,31 @@ SM033_CASES = [
             model_name="user",
             name="count",
             field=_with_db_default(models.IntegerField(default=0)),
+        ),
+    ),
+    silent(
+        "allows_manytomany_field",
+        migrations.AddField(
+            model_name="user",
+            name="friends",
+            field=models.ManyToManyField("self", default=True),
+        ),
+    ),
+    silent(
+        "allows_generated_field",
+        _add_generated_field(db_persist=True, has_default_value=True),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_nullable_foreign_key",
+        migrations.AddField(
+            model_name="article",
+            name="author",
+            field=models.ForeignKey(
+                to="auth.User",
+                on_delete=models.SET_NULL,
+                null=True,
+            ),
         ),
     ),
 ]
