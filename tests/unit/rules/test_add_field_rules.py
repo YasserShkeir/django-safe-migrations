@@ -502,6 +502,7 @@ SM033_CASES = [
         ),
         "status",
         "user",
+        "Inserts from old code",
     ),
     fires(
         "detects_integer_field_with_default",

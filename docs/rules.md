@@ -1639,24 +1639,20 @@ ______________________________________________________________________
 
 `AddField` with `null=False` and a Python-level `default` value (but not `db_default`).
 
-### Why it's dangerous (PostgreSQL 11+ and MySQL 8.0.12+)
+### Why it's dangerous
 
-The `default` value is used to fill out the values of any existing rows, then removed.
-Any further enforcement of expected value is then done at the Django layer.
+Django uses the `default` value to fill the existing rows, then drops it from the
+column. From then on only Django code that knows the field supplies a value.
 
-Depending on deployment methods, in the period of time between the migration being applied
-and the next application version being rolled out, there is no default value available
-for any newly inserted rows, which can cause failures for any code that attempts to
-update the values from the old version of the code.
+Between the migration and the end of the deployment, the old version of the code
+is still running. It does not know the new column, so its inserts leave it out,
+and the database rejects them because the column is NOT NULL and has no default.
+This happens on every database.
 
-For Postgres, adding a column with a constant default value does not require each row of the table to
-be updated during the ALTER TABLE operation, meaning that it is able to be fast on large
-tables. The value is instead returned when a row is accessed or applied when the table is
-rewritten.
-
-### Why it's dangerous (older versions of PostgreSQL and MySQL)
-
-PostgreSQL 11+ and MySQL 8.0.12+ add a column with a constant default as a metadata-only change. On older versions, and on SQLite (where Django rebuilds the table), adding a NOT NULL column with a default rewrites every existing row, which is slow and holds locks on large tables. A callable default (e.g. `timezone.now`) is covered by SM022.
+**On older databases:** PostgreSQL 11+ and MySQL 8.0.12+ add a column with a constant default without
+rewriting the table. Older versions, and SQLite (where Django rebuilds the
+table), rewrite every existing row, which is slow and holds locks on large
+tables. A callable default (e.g. `timezone.now`) is covered by SM022.
 
 ### Safe pattern
 
@@ -1668,7 +1664,8 @@ migrations.AddField(
     field=models.CharField(max_length=20, db_default='pending'),
 )
 
-# Or add as nullable first, then backfill
+# Or add it as nullable, deploy the code that sets it, backfill, and set
+# NOT NULL in a later migration, once no old code is running
 ```
 
 ______________________________________________________________________

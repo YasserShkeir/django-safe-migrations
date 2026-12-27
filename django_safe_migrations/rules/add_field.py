@@ -589,7 +589,7 @@ class AddFieldWithDefaultRule(BaseRule):
 
     rule_id = "SM033"
     severity = Severity.INFO
-    description = "Inserts from old code fails until code with new field is deployed."
+    description = "Inserts from old code fail until code with the new field is deployed"
 
     # Auto fields don't need this check
     AUTO_FIELD_TYPES = AUTO_FIELD_TYPES
@@ -664,16 +664,25 @@ class AddFieldWithDefaultRule(BaseRule):
         Returns:
             A string with the suggested fix.
         """
-        return """Safe pattern for adding NOT NULL field with default:
+        field_name = getattr(operation, "name", "field_name")
+        model_name = getattr(operation, "model_name", "model")
 
-Django 5.0+: Use db_default for database-level defaults if constant value or database
-function:
-   field=models.IntegerField(db_default=0)
+        return f"""Safe pattern for adding NOT NULL field with default:
 
-Alternative:
-1. Add field as nullable (instant, no row rewrite):
-2. Backfill existing rows in batches:
-3. Set NOT NULL in a separate migration:
+Django 5.0+: set db_default, so the database fills the column for old code too.
+It takes a constant or a database function (such as Now()), not a Python callable:
+   migrations.AddField(
+       model_name='{model_name}',
+       name='{field_name}',
+       field=models.FieldType(db_default=<same value as default>),
+   )
+
+Alternative, in three steps:
+1. Add '{field_name}' with null=True. Old code can still insert rows.
+2. Deploy the code that sets '{field_name}', then backfill the existing rows
+   in batches.
+3. Set null=False in a later migration. Ship it only once no old code is
+   running, or its inserts fail in the same way.
 """
 
 
