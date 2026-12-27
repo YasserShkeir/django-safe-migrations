@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Links in the documentation are underlined.** They were set apart by
   colour only, which some readers cannot see (the configuration page had 25
   such links).
+- **SM033 no longer reports `GeneratedField` or many-to-many fields** that have
+  a default value.
+
+### Changed
+
+- **SM033 now explains the deployment problem** of a NOT NULL field with a
+  `default` but no `db_default`: once the migration has run, inserts from code
+  that does not know the field fail until the new code is deployed (#96).
 
 ## [0.8.3] - 2026-12-12
 

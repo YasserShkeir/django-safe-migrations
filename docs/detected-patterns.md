@@ -16,7 +16,7 @@ This page shows exactly what patterns django-safe-migrations detects, using real
 | [RunPython without reverse](#runpython-without-reverse)                  | SM016 | INFO     | Irreversible                    |
 | [32-bit primary key](#32-bit-primary-key)                                | SM028 | WARNING  | Scalability                     |
 | [Non-concurrent index removal](#non-concurrent-index-removal-postgresql) | SM030 | ERROR    | Table lock                      |
-| [NOT NULL with Python default](#not-null-field-with-python-default)      | SM033 | INFO     | Table rewrite (older DBs)       |
+| [NOT NULL with Python default](#not-null-field-with-python-default)      | SM033 | INFO     | Old code's inserts fail         |
 | [Missing lock_timeout](#missing-lock_timeout-in-runsql)                  | SM035 | INFO     | Blocking                        |
 
 ______________________________________________________________________
@@ -692,23 +692,29 @@ class Migration(migrations.Migration):
 
 ```
 INFO [SM033] testapp/migrations/0024_field_with_default.py
-  Adding NOT NULL field 'status' on 'user' with a default value. PostgreSQL 11+ and MySQL 8.0.12+ add a constant default without rewriting the table; ...
+  Adding NOT NULL field 'status' on 'user' with a default value. Inserts from old code that does not know of the new field fail until code with the new field is deployed.
 ```
 
 ### Why It's Dangerous
 
-When you add a NOT NULL column with a Python-level `default`:
+Django uses the `default` value to fill the existing rows, then drops it from the
+column. From then on only Django code that knows the field supplies a value.
 
-1. Django generates SQL that adds the column with a server-side DEFAULT
-2. PostgreSQL then rewrites every existing row to fill in the default value
-3. This acquires an `ACCESS EXCLUSIVE` lock for the duration of the rewrite
-4. On large tables, the rewrite can take minutes to hours, blocking all queries
+Between the migration and the end of the deployment, the old version of the code
+is still running. It does not know the new column, so its inserts leave it out,
+and the database rejects them because the column is NOT NULL and has no default.
+This happens on every database.
+
+**On older databases:** PostgreSQL 11+ and MySQL 8.0.12+ add a column with a constant default without
+rewriting the table. Older versions, and SQLite (where Django rebuilds the
+table), rewrite every existing row, which is slow and holds locks on large
+tables. A callable default (e.g. `timezone.now`) is covered by SM022.
 
 ### The Safe Pattern
 
 ```python
-# Django 5.0+: Use db_default to set the default at the database level
-# without rewriting existing rows on supported databases
+# Django 5.0+: db_default keeps the default in the database, so inserts from
+# old code still work
 migrations.AddField(
     model_name='user',
     name='status',
